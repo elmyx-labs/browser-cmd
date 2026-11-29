@@ -40,10 +40,10 @@ pub async fn run(argv: &[String]) -> Result<()> {
         }
         _ => {}
     }
-    // A health check that starts nothing: is the daemon up, and what is open.
+    // A passive check of the daemon transport.
     if name == "status" {
-        let found = crate::api::doctor::daemon(&crate::api::http::address()).await;
-        println!("daemon: {}", found.unwrap_or_else(|error| format!("down ({error})")));
+        let found = crate::api::doctor::daemon(&crate::api::http::address()).await?;
+        println!("daemon: {found}");
         if let Some(clock) = local_time() {
             println!("Local time: {clock}");
         }

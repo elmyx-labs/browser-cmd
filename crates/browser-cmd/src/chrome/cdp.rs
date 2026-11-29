@@ -84,7 +84,9 @@ impl Cdp {
         let (socket, _) = tokio::time::timeout(timeout, connecting)
             .await
             .map_err(|_| Error::Tool(format!("connecting to {url} timed out")))?
-            .map_err(|error| Error::Tool(format!("cannot connect to {url}: {error}")))?;
+            .map_err(|error| {
+                Error::Tool(format!("browser daemon cannot connect to Chrome DevTools at {url}: {error}"))
+            })?;
         let (mut sink, mut stream) = socket.split();
         let (out, mut queue) = mpsc::unbounded_channel::<String>();
         let waiting: Waiting = Arc::default();

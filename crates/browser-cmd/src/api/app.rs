@@ -140,6 +140,21 @@ fn own_token(address: &str) -> Result<String> {
     Ok(token)
 }
 
+/// A locally launched Chrome publishes DevTools on an ephemeral loopback port.
+pub(crate) async fn check_browser_network(settings: &Settings, timeout: std::time::Duration) -> Result<()> {
+    if settings.mine || settings.attach.is_some() {
+        return Ok(());
+    }
+    let check = async {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        tokio::net::TcpStream::connect(listener.local_addr()?).await?;
+        std::io::Result::Ok(())
+    };
+    tokio::time::timeout(timeout, check).await
+        .map_err(|_| Error::Timeout("checking loopback access for Chrome DevTools"))?
+        .map_err(|error| Error::Tool(format!("the default browser daemon requires a local TCP connection to Chrome DevTools on a dynamic port: {error}")))
+}
+
 async fn daemon(argv: &[String]) -> Result<()> {
     let named = match argv {
         [serve] if serve == "--serve" => crate::env::var("ADDR"),
@@ -157,6 +172,7 @@ async fn daemon(argv: &[String]) -> Result<()> {
     let (listener, _lock) = match &named {
         Some(address) => (TcpListener::bind(address).await?, None),
         None => {
+            check_browser_network(&settings, limits.io).await?;
             listen_default(&home(), http::usual()).await.map(|(listener, lock)| (listener, Some(lock)))?
         }
     };

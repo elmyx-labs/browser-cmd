@@ -23,19 +23,34 @@ pub(crate) struct Daemon {
 pub(crate) async fn daemon_at(address: &str, limits: &Limits) -> Result<Option<String>> {
     http::endpoint(address)?;
     let probe = async {
-        let mut stream = tokio::net::TcpStream::connect(address).await.ok()?;
+        let mut stream = match tokio::net::TcpStream::connect(address).await {
+            Ok(stream) => stream,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(Error::Tool(format!(
+                    "the OS denied this client's connection to the browser daemon at {address}: {error}"
+                )));
+            }
+            Err(_) => return Ok(None),
+        };
         let head = format!("OPTIONS {ENDPOINT} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
-        stream.write_all(head.as_bytes()).await.ok()?;
+        if stream.write_all(head.as_bytes()).await.is_err() {
+            return Ok(None);
+        }
         let answered = crate::http::read_head(&mut stream, limits.header_bytes, limits.response_bytes).await;
-        Some(answered.ok().and_then(|answer| {
-            answer
-                .headers
-                .into_iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("server"))
-                .map(|(_, build)| build)
-        }))
+        Ok(Some(
+            answered
+                .ok()
+                .and_then(|answer| {
+                    answer
+                        .headers
+                        .into_iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("server"))
+                        .map(|(_, build)| build)
+                })
+                .unwrap_or_default(),
+        ))
     };
-    Ok(tokio::time::timeout(limits.io, probe).await.ok().flatten().map(Option::unwrap_or_default))
+    tokio::time::timeout(limits.io, probe).await.unwrap_or(Ok(None))
 }
 
 /// The daemon's log, opened for it to write to: what the last daemon said is
@@ -117,10 +132,11 @@ impl Daemon {
     pub(crate) async fn connect(serve_with: &Path) -> Result<Self> {
         let named = crate::env::var("ADDR").is_some();
         let daemon = Self::attach(http::address())?;
-        match daemon_at(&daemon.address, &daemon.limits).await? {
+        let found = daemon_at(&daemon.address, &daemon.limits).await?;
+        match found.as_deref() {
             Some(build) if build == http::SERVER => return Ok(daemon),
             // A daemon of another build makes way for one of this one.
-            Some(build) if http::ours(&build) => stop(&daemon.address, &daemon.limits).await?,
+            Some(build) if http::ours(build) => {}
             // Anything else is not ours to stop, or to send a token to: a port
             // that was named is refused, the usual one left to its program.
             Some(_) if named => {
@@ -137,7 +153,13 @@ impl Daemon {
         }
         may_start_browser()?;
         // What the daemon would refuse at startup is refused here, where the reason is seen.
-        crate::api::app::settings()?;
+        let settings = crate::api::app::settings()?;
+        if !named {
+            crate::api::app::check_browser_network(&settings, daemon.limits.io).await?;
+        }
+        if found.as_deref().is_some_and(http::ours) {
+            stop(&daemon.address, &daemon.limits).await?;
+        }
         let mut serve = std::process::Command::new(serve_with);
         serve.arg("--serve");
         if named {
@@ -153,7 +175,7 @@ impl Daemon {
             loop {
                 let at = if named { Some(daemon.address.clone()) } else { crate::api::app::recorded() };
                 if let Some(at) = at
-                    && daemon_at(&at, &daemon.limits).await?.is_some()
+                    && daemon_at(&at, &daemon.limits).await?.as_deref() == Some(http::SERVER)
                 {
                     return Ok(at);
                 }

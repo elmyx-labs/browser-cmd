@@ -87,6 +87,39 @@ fn no_spawn_refuses_to_start_a_daemon_or_a_browser() {
     assert!(TcpListener::bind(&addr).is_ok(), "nothing was left serving");
 }
 
+/// A restricted first caller must leave the user's default daemon available to the next caller.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires macOS sandbox-exec outside a nested sandbox"]
+async fn offline_client_cannot_publish_a_default_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let peer = TcpListener::bind("127.0.0.1:0").unwrap();
+    let profile = r#"(version 1) (allow default) (deny network-outbound)
+        (deny network-bind (local ip "localhost:7788"))"#;
+    for (args, expected) in [
+        ("--serve", "requires a local TCP connection to Chrome DevTools"),
+        ("snapshot", "the OS denied this client"),
+    ] {
+        let mut cmd = tokio::process::Command::new("/usr/bin/sandbox-exec");
+        cmd.args(["-p", profile, env!("CARGO_BIN_EXE_browser-cmd"), args])
+            .env_clear()
+            .env("HOME", home.path())
+            .current_dir(home.path())
+            .kill_on_drop(true);
+        if args == "snapshot" {
+            // Even a listening endpoint must appear forbidden, not absent and eligible for auto-spawn.
+            cmd.env("BROWSER_CMD_ADDR", peer.local_addr().unwrap().to_string());
+        }
+        let output = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output())
+            .await
+            .expect("a denied command must exit promptly")
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && stderr.contains(expected), "{args}: {stderr}");
+        assert!(!home.path().join(".browser-cmd/daemon.addr").exists());
+    }
+}
+
 /// A one-page server on an ephemeral port, returning its address.
 fn serve(body: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
