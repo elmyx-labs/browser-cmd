@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 What surrounds the commands: telling builds apart, releasing, and finding out what went wrong.
 
