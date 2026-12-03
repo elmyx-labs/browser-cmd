@@ -37,7 +37,7 @@ pub(crate) struct Limits {
     /// How long a session may sit unused before it is let go.
     pub(crate) idle: Duration,
     /// How long the daemon may go without a request before it stops, closing
-    /// its Chrome; never, unless asked for: a person may be reading its tabs.
+    /// its Chrome; `None` never. See `app::stop_idle` for the default.
     pub(crate) stop_idle: Option<Duration>,
 }
 
@@ -52,7 +52,10 @@ impl Limits {
             connections: 64,
             sessions: 256,
             idle: crate::env::seconds("IDLE_SECS")?.unwrap_or(Duration::from_secs(2 * 60 * 60)),
-            stop_idle: crate::env::seconds("STOP_IDLE_SECS")?,
+            stop_idle: match crate::env::var("STOP_IDLE_SECS").as_deref() {
+                Some("0") => None,
+                _ => crate::env::seconds("STOP_IDLE_SECS")?,
+            },
         })
     }
 }

@@ -167,7 +167,10 @@ async fn daemon(argv: &[String]) -> Result<()> {
     crate::env::check()?;
     crate::api::client::may_start_browser()?;
     let settings = settings()?;
-    let limits = http::Limits::from_env()?;
+    let mut limits = http::Limits::from_env()?;
+    if crate::env::var("STOP_IDLE_SECS").is_none() {
+        limits.stop_idle = stop_idle(&settings);
+    }
     // Held until the daemon ends: a client trusts the written address only while it is.
     let (listener, _lock) = match &named {
         Some(address) => (TcpListener::bind(address).await?, None),
@@ -194,9 +197,35 @@ async fn daemon(argv: &[String]) -> Result<()> {
     server::serve(listener, Host::new(settings), limits, token).await
 }
 
+/// When an unused daemon stops by default. A headless Chrome of its own is
+/// nobody's to read, and left running it holds Chrome's app identity: on macOS
+/// opening Chrome activates it, a menu bar with no window, instead of starting
+/// the person's. A window, or the person's own Chrome, may be what they are reading.
+fn stop_idle(settings: &Settings) -> Option<std::time::Duration> {
+    (settings.headless && settings.attach.is_none() && !settings.mine)
+        .then_some(std::time::Duration::from_secs(15 * 60))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_own_headless_chrome_stops_by_default_once_unused() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = Settings::new(temp.path(), temp.path());
+        settings.headless = true;
+        assert_eq!(stop_idle(&settings), Some(std::time::Duration::from_secs(900)));
+        let mut headed = settings.clone();
+        headed.headless = false;
+        let mut attached = settings.clone();
+        attached.attach = Some("http://127.0.0.1:9222".into());
+        let mut mine = settings.clone();
+        mine.mine = true;
+        for kept in [headed, attached, mine] {
+            assert_eq!(stop_idle(&kept), None);
+        }
+    }
 
     #[tokio::test]
     async fn the_default_daemon_takes_a_free_port_when_its_usual_one_is_another_programs() {

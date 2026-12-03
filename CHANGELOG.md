@@ -27,8 +27,10 @@ What surrounds the commands: telling builds apart, releasing, and finding out wh
   the first one's Chrome and closing it on the way out.
 - A loopback daemon requires a token it makes for itself and keeps where only its user reads it, so
   another user of the machine cannot drive it; commands find the token by themselves.
-- `stop` stops the daemon and its Chrome. `BROWSER_CMD_STOP_IDLE_SECS` makes a daemon stop by itself
-  once unused that long, for a server or CI; unset, it never does.
+- `stop` stops the daemon and its Chrome. A daemon with a headless Chrome of its own stops by itself once
+  unused for 15 minutes: left running, it kept macOS from opening the person's Chrome, which came up as
+  a menu bar with no window. `BROWSER_CMD_STOP_IDLE_SECS` sets how long, `0` never; a headed browser or
+  the person's own Chrome never stops by itself.
 - Long page text and network bodies saved to the workspace keep their newest 200 of each kind, so the
   names never run out.
 - Releases run the checks CI runs before building, start each binary once before publishing it, attest
