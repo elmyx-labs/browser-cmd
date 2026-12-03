@@ -95,6 +95,8 @@ impl Host {
             // orphan outlives its profile and crashes when that is removed.
             if process.alive().unwrap_or(false) {
                 let _ = process.chrome.borrow_mut().start_kill();
+                // The kill is only sent; the process is gone once it has been reaped.
+                process.wait_exit(tokio::time::Instant::now() + self.settings.waits.close).await;
             }
         }
         if !process.alive().unwrap_or(true)
