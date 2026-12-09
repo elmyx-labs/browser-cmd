@@ -80,6 +80,10 @@ checks that the port answers.
   it. With no `sites` named it may act everywhere.
 - `retry-clean` opens the page again in a fresh isolated context, without your sign-ins unless it is
   given `keep_signin=true`, which carries over that site's cookies.
+- `state save FILE site=HOST` writes that site's cookies, and the localStorage of the pages the session
+  has open there, to a file another machine or a headless profile signs in from with `state load FILE`.
+  It writes only the hosts named, or those in `sites`, never every sign-in you have; the file is the
+  sign-in, so keep it as you would a password.
 - `browser-cmd close` ends the session: its tabs close, borrowed ones go back to you and kept ones stay
   open. Your browser keeps running.
 

@@ -41,6 +41,8 @@ pub(crate) struct Events {
     /// Sessions whose page asked for a file since they were last asked about
     /// it, with the input that asked when the browser named one.
     choosers: HashMap<String, Option<i64>>,
+    /// Sessions whose every request the browser answers with an empty page, sent nowhere.
+    blank: HashSet<String>,
     /// The tab told it has the focus, and the session that told it.
     pub(crate) focused: Option<(String, String)>,
     /// The tempo a dialog is read at before it is answered: a person's at 1, none at 0.
@@ -87,6 +89,7 @@ impl Events {
     fn detach(&mut self, session: &str) {
         self.attachments.remove(session);
         self.choosers.remove(session);
+        self.blank.remove(session);
         self.frames.detach(session);
         self.activity.detach(session);
         self.notes.detach(session);
@@ -99,6 +102,11 @@ impl Events {
     /// it, and the input that asked.
     pub(crate) fn chooser_opened(&mut self, session: &str) -> Option<Option<i64>> {
         self.choosers.remove(session)
+    }
+
+    /// Answer every request this tab pauses from now on with an empty page.
+    pub(crate) fn answer_blank(&mut self, session: &str) {
+        self.blank.insert(session.to_owned());
     }
 
     /// Keep this tab's traffic for `network`, and say its failed requests when `noted`.
@@ -170,6 +178,13 @@ impl Events {
             }
             "Page.fileChooserOpened" => {
                 self.choosers.insert(session.to_owned(), params["backendNodeId"].as_i64());
+            }
+            "Fetch.requestPaused" if self.blank.contains(session) => {
+                let empty = json!({
+                    "requestId": params["requestId"], "responseCode": 200,
+                    "responseHeaders": [{ "name": "Content-Type", "value": "text/html" }],
+                });
+                return vec![Reply::now(Some(session), "Fetch.fulfillRequest", empty)];
             }
             "Target.attachedToTarget" if self.disguise.is_some() => return self.disguised(params),
             // A window a page opens takes the focus from it, as the browser
@@ -326,6 +341,22 @@ mod tests {
 
     fn apply(events: &mut Events, message: Value) {
         events.apply(&message, Dialogs::Accept);
+    }
+
+    #[test]
+    fn a_tab_told_to_answers_what_it_asks_for_with_an_empty_page_and_no_other_does() {
+        let mut events = Events::default();
+        let paused = json!({"sessionId":"a","method":"Fetch.requestPaused","params":{"requestId":"r1"}});
+        assert!(events.apply(&paused, Dialogs::Accept).is_empty());
+        events.answer_blank("a");
+        let answer = events.apply(&paused, Dialogs::Accept).pop().unwrap();
+        assert_eq!((answer.method.as_str(), answer.session.as_deref()), ("Fetch.fulfillRequest", Some("a")));
+        assert_eq!(
+            (&answer.params["requestId"], &answer.params["responseCode"]),
+            (&json!("r1"), &json!(200))
+        );
+        apply(&mut events, json!({"method":"Target.detachedFromTarget","params":{"sessionId":"a"}}));
+        assert!(events.apply(&paused, Dialogs::Accept).is_empty());
     }
 
     #[test]

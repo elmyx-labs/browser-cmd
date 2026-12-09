@@ -5,11 +5,41 @@ use serde_json::{Value, json};
 /// The host- and domain-scoped cookies of `url` in a context, the default one
 /// when none, read before the active context changes.
 pub(crate) async fn of(cdp: &Cdp, url: &url::Url, context: Option<&str>) -> Result<Vec<Value>> {
-    let ask = match context {
-        Some(context) => json!({"browserContextId":context}),
-        None => json!({}),
+    select(&listed(cdp, context).await?, url)
+}
+
+/// Every cookie of a context, the default one when none.
+pub(crate) async fn all(cdp: &Cdp, context: Option<&str>) -> Result<Vec<Value>> {
+    let cookies = listed(cdp, context).await?["cookies"].as_array().cloned();
+    cookies.ok_or_else(|| Error::Protocol("browser returned no cookie list".into()))
+}
+
+async fn listed(cdp: &Cdp, context: Option<&str>) -> Result<Value> {
+    cdp.call(None, "Storage.getCookies", within(context, json!({}))).await
+}
+
+/// A browser command's parameters, for a context or for the default one when none.
+fn within(context: Option<&str>, mut params: Value) -> Value {
+    if let Some(context) = context {
+        params["browserContextId"] = json!(context);
+    }
+    params
+}
+
+/// Set cookies in a context, the default one when none, each by itself, so
+/// one the browser refuses does not take the rest with it; how many are there after.
+pub(crate) async fn set(cdp: &Cdp, context: Option<&str>, cookies: &[Value]) -> Result<usize> {
+    for cookie in cookies.iter().filter_map(|cookie| parameters(cookie).ok()) {
+        match cdp.call(None, "Storage.setCookies", within(context, json!({"cookies":[cookie]}))).await {
+            Ok(_) | Err(Error::Cdp(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let now = all(cdp, context).await?;
+    let there = |cookie: &&Value| {
+        now.iter().any(|held| ["name", "domain", "path"].iter().all(|field| held[field] == cookie[field]))
     };
-    select(&cdp.call(None, "Storage.getCookies", ask).await?, url)
+    Ok(cookies.iter().filter(there).count())
 }
 
 pub(crate) fn select(reply: &Value, url: &url::Url) -> Result<Vec<Value>> {

@@ -22,15 +22,22 @@ pub(crate) async fn type_text(session: &mut Session, args: Value) -> Result<Stri
         submit: bool,
         #[serde(default)]
         again: bool,
+        /// Where the caller read the text from, when it is not to be shown.
+        secret: Option<String>,
     });
     let tab = session.current().await?;
+    let typed = args.text.chars().count();
     let reads = match args.r#ref.as_deref() {
-        Some(reference) => enter(session, &tab, reference, &args.text)
-            .await?
-            .map_or_else(String::new, |now| format!("; field now reads {now:?}")),
+        Some(reference) => {
+            let now = enter(session, &tab, reference, &args.text).await?;
+            now.map_or_else(String::new, |now| match args.secret {
+                Some(_) => format!("; field now holds {} characters, not those typed", now.chars().count()),
+                None => format!("; field now reads {now:?}"),
+            })
+        }
         None => {
             insert(session, &tab, &args.text).await?;
-            format!("; {} characters", args.text.chars().count())
+            args.secret.as_ref().map_or_else(|| format!("; {typed} characters"), |_| String::new())
         }
     };
     if args.submit {
@@ -38,7 +45,12 @@ pub(crate) async fn type_text(session: &mut Session, args: Value) -> Result<Stri
         guard_submission(session, &tab, Submit::Enter { node }, args.again).await?;
         crate::input::keys::press(&tab, &mut session.hand, "Enter").await?;
     }
-    let done = if args.submit { "Typed and submitted" } else { "Typed" };
+    let done = match (&args.secret, args.submit) {
+        (Some(from), true) => format!("Typed {typed} characters from {from} and submitted"),
+        (Some(from), false) => format!("Typed {typed} characters from {from}"),
+        (None, true) => "Typed and submitted".into(),
+        (None, false) => "Typed".into(),
+    };
     let combobox = args.r#ref.as_deref().filter(|reference| {
         let node = session.field(reference).ok();
         !args.submit && node.and_then(|node| session.document.refs.role_for(node)) == Some("combobox")

@@ -18,5 +18,6 @@ pub(crate) mod pointer;
 pub(crate) mod read;
 pub(crate) mod script;
 pub(crate) mod scroll;
+pub(crate) mod state;
 pub(crate) mod submission;
 pub(crate) mod tabs;

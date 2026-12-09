@@ -138,26 +138,28 @@ pub const CATALOGUE: &[Command] = &[
     },
     Command {
         name: "type",
-        usage: "[@ref] TEXT… [submit]",
+        usage: "[@ref] TEXT… | env=NAME | file=PATH [submit]",
         about: "Replace the text of a field by typing it key by key, then press Enter if asked to \
                 submit. A date, time, colour or range field is given the text as its value. An empty \
                 string clears the field. A lone TEXT with no ref goes in at the caret of whatever has \
                 focus — an editor with no ref, a canvas document, a sheet cell, a frame's rich text — \
                 after a click has put it there; a line break in it (from stdin: type - <<'EOF') is \
-                entered as the Enter key.",
+                entered as the Enter key. env=NAME types the value of that environment variable of \
+                the calling process and file=PATH the contents of that file, for a password or a \
+                token: it is never a command argument, the answer says only how many characters were \
+                typed and from where, and where a later answer of the session would show it, a \
+                placeholder stands instead.",
         parse: |rest| {
             if let [text] | [text, _] = rest
                 && !text.starts_with('@')
                 && rest.get(1).is_none_or(|word| word == "submit")
             {
-                let text = match text.as_str() {
-                    "-" => {
-                        let text = std::io::read_to_string(std::io::stdin())?;
-                        text.strip_suffix('\n').unwrap_or(&text).to_owned()
-                    }
-                    _ => text.clone(),
-                };
-                return Ok(json!({ "text": text, "submit": rest.len() == 2 }));
+                let submit = rest.len() == 2;
+                if text == "-" {
+                    let text = std::io::read_to_string(std::io::stdin())?;
+                    return Ok(json!({ "text": text.strip_suffix('\n').unwrap_or(&text), "submit": submit }));
+                }
+                return from_caller(json!({ "text": text, "submit": submit }));
             }
             let (reference, tail) = rest.split_first().ok_or_else(|| needs("type", "text"))?;
             if tail.is_empty() {
@@ -165,7 +167,7 @@ pub const CATALOGUE: &[Command] = &[
             }
             let submit = tail.len() > 1 && tail.last().is_some_and(|word| word == "submit");
             let words = if submit { &tail[..tail.len() - 1] } else { tail };
-            Ok(json!({ "ref": reference, "text": words.join(" "), "submit": submit }))
+            from_caller(json!({ "ref": reference, "text": words.join(" "), "submit": submit }))
         },
         changing: true,
         run: run!(crate::tools::keyboard::type_text),
@@ -469,6 +471,30 @@ pub const CATALOGUE: &[Command] = &[
         run: run!(crate::tools::files::upload),
     },
     Command {
+        name: "state",
+        usage: "save|load FILE [site=HOST…]",
+        about: "Save the browser's sign-ins to a file in the workspace, or load them from one. save \
+                writes the browser's cookies and the localStorage of the pages this session's tabs \
+                are on, as Playwright's storageState JSON, readable by its owner only; load sets those \
+                cookies and puts each origin's localStorage in place before a tab next loads it. So a \
+                sign-in made once in a window, or in your own Chrome, is there headless, on another \
+                machine or profile. site=HOST, which may be repeated, holds either to those hosts and \
+                their subdomains — name the domain the cookies are set on — and saving from a person's \
+                own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and \
+                names their hosts, never a value; the file is the sign-in itself.",
+        parse: |rest| {
+            let (sites, words): (Vec<&String>, Vec<&String>) =
+                rest.iter().partition(|word| word.starts_with("site="));
+            let [action, file] = words.as_slice() else {
+                return Err(needs("state", "save or load, and a file"));
+            };
+            let sites: Vec<&str> = sites.iter().map(|site| &site["site=".len()..]).collect();
+            Ok(json!({ "action": action, "file": file, "site": sites }))
+        },
+        changing: false,
+        run: run!(crate::tools::state::state),
+    },
+    Command {
         name: "eval",
         usage: "EXPRESSION | - [--raw]",
         about: "Evaluate a JavaScript expression in the page and return its JSON value; - reads the \
@@ -607,6 +633,16 @@ fn drag(rest: &[String]) -> Result<Value> {
         Some(extra) => Err(Error::Config(format!("drag takes two targets; {extra:?} is a third"))),
         None => Ok(args),
     }
+}
+
+/// `type`'s text taken from the variable or file it names, with that name as
+/// `secret`: read here, in the calling process, so the daemon is sent the text
+/// and never the command line it was kept out of.
+fn from_caller(mut args: Value) -> Result<Value> {
+    if let Some((text, from)) = crate::api::secret::named(args["text"].as_str().unwrap_or_default())? {
+        (args["text"], args["secret"]) = (json!(text), json!(from));
+    }
+    Ok(args)
 }
 
 /// A leading word without `=` is what to find; the rest are pairs.
@@ -771,6 +807,38 @@ mod tests {
             arguments("type", &["Search".into(), "kettle".into()]).unwrap(),
             json!({"ref":"Search", "text":"kettle", "submit":false})
         );
+    }
+
+    #[test]
+    fn type_reads_its_text_from_the_variable_named_and_says_which() {
+        let path = std::env::var("PATH").unwrap();
+        assert_eq!(
+            arguments("type", &["@e1a.1".into(), "env=PATH".into(), "submit".into()]).unwrap(),
+            json!({"ref":"@e1a.1", "text":path, "submit":true, "secret":"PATH"})
+        );
+        assert_eq!(
+            arguments("type", &["env=PATH".into()]).unwrap(),
+            json!({"text":path, "submit":false, "secret":"PATH"})
+        );
+        let missing = arguments("type", &["@e1a.1".into(), "env=BROWSER_CMD_TEST_NO_SUCH_VARIABLE".into()]);
+        assert!(missing.unwrap_err().to_string().contains("BROWSER_CMD_TEST_NO_SUCH_VARIABLE is not set"));
+        assert!(arguments("type", &["@e1a.1".into(), "file=/no/such/file".into()]).is_err());
+    }
+
+    #[test]
+    fn state_takes_what_to_do_a_file_and_the_sites_to_hold_it_to() {
+        let state = |words: &[&str]| {
+            arguments("state", &words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            state(&["save", "state.json"]).unwrap(),
+            json!({"action":"save", "file":"state.json", "site":[]})
+        );
+        assert_eq!(
+            state(&["save", "site=a.test", "state.json", "site=b.test"]).unwrap(),
+            json!({"action":"save", "file":"state.json", "site":["a.test", "b.test"]})
+        );
+        assert!(state(&["load"]).is_err());
     }
 
     #[test]
