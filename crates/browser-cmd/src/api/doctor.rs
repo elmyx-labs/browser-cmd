@@ -9,7 +9,7 @@ use crate::{Error, Result};
 
 fn chrome(settings: &crate::Settings) -> Result<String> {
     if let Some(endpoint) = &settings.attach {
-        return Ok(format!("attaches to the one at {endpoint}"));
+        return Ok(format!("attaches to the one at {}", crate::settings::remote::shown(endpoint)));
     }
     if settings.mine {
         return Ok("yours, through its Remote Debugging switch".into());

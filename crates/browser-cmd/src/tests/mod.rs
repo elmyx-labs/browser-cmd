@@ -130,6 +130,7 @@ mod proxy;
 mod readiness;
 mod reading;
 mod refs;
+mod remote;
 mod replies;
 mod scroll;
 mod sites;
