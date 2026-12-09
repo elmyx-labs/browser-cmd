@@ -9,4 +9,5 @@ pub(crate) mod events;
 pub(crate) mod launch;
 pub(crate) mod proxy;
 pub(crate) mod tab;
+pub(crate) mod tls;
 pub(crate) mod traffic;

@@ -6,6 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 mod mine;
 mod presence;
+pub(crate) mod remote;
 pub(crate) mod upstream;
 
 pub use presence::Placement;
@@ -153,6 +154,8 @@ pub struct Settings {
     /// A running Chrome's DevTools endpoint to attach to instead of launching
     /// one. Nothing is launched, overridden or closed.
     pub attach: Option<String>,
+    /// Request headers for that endpoint (`BROWSER_CMD_CDP_HEADERS`).
+    pub cdp_headers: remote::Headers,
     /// That Chrome is the person's own (`BROWSER_CMD_CHROME=mine`), which lets
     /// a connection in only once they allow it.
     pub mine: bool,
@@ -214,6 +217,7 @@ impl Settings {
             screenshots,
             profile: home.join("browser/default"),
             attach: None,
+            cdp_headers: Default::default(),
             mine: false,
             sites: Vec::new(),
             sites_only: false,
@@ -255,6 +259,12 @@ impl Settings {
                 return Err(Error::Config(format!("BROWSER_CMD_CHROME={other:?} is not own or mine")));
             }
         };
+        if let Some(headers) = var("CDP_HEADERS") {
+            settings.cdp_headers = remote::Headers::parse(&headers)?;
+            if settings.mine || settings.attach.is_none() {
+                return Err(Error::Config("BROWSER_CMD_CDP_HEADERS needs BROWSER_CMD_CDP".into()));
+            }
+        }
         settings.executable = var("EXECUTABLE").map(PathBuf::from);
         settings.headless = flag("HEADLESS")?.unwrap_or(settings.headless);
         settings.no_sandbox = flag("NO_SANDBOX")?.unwrap_or(settings.no_sandbox);

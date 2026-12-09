@@ -39,28 +39,40 @@ pub(crate) async fn open(
         // never one tried again.
         Some(endpoint) if settings.mine => {
             let allow = settings.waits.allow;
-            let cdp = Cdp::connect_within(endpoint, allow, request, dialogs).await.map_err(|error| {
-                Error::Tool(format!(
-                    "your Chrome did not let browser-cmd in within {} s ({error}): in it, turn on Remote \
+            let cdp = Cdp::connect_within(endpoint, &Default::default(), allow, request, dialogs)
+                .await
+                .map_err(|error| {
+                    Error::Tool(format!(
+                        "your Chrome did not let browser-cmd in within {} s ({error}): in it, turn on Remote \
                      Debugging at chrome://inspect/#remote-debugging and click Allow when it asks",
-                    allow.as_secs()
-                ))
-            })?;
+                        allow.as_secs()
+                    ))
+                })?;
             Ok((cdp, None))
         }
         // A ws:// address names one run of Chrome; nothing answers there once it restarts.
         Some(endpoint) if endpoint.starts_with("ws") => {
-            let cdp = Cdp::connect(endpoint, request, dialogs).await.map_err(|error| {
-                Error::Tool(format!(
-                    "the Chrome at the ws:// address in BROWSER_CMD_CDP does not answer ({error}); that \
-                     address cannot be reconnected after Chrome restarts, so set BROWSER_CMD_CDP to its \
-                     http://HOST:PORT endpoint instead"
-                ))
+            let headers = &settings.cdp_headers;
+            let cdp = Cdp::connect_within(endpoint, headers, request, request, dialogs).await.map_err(|error| {
+                Error::Tool(match settings.remote() {
+                    true => format!(
+                        "the browser at the address in BROWSER_CMD_CDP does not answer ({error}); if its \
+                         session ended, start one, set BROWSER_CMD_CDP to its address and run browser-cmd \
+                         restart"
+                    ),
+                    false => format!(
+                        "the Chrome at the ws:// address in BROWSER_CMD_CDP does not answer ({error}); that \
+                         address cannot be reconnected after Chrome restarts, so set BROWSER_CMD_CDP to its \
+                         http://HOST:PORT endpoint instead"
+                    ),
+                })
             })?;
             Ok((cdp, None))
         }
         Some(endpoint) => {
-            Ok((Cdp::connect(&debugger_url(endpoint, request).await?, request, dialogs).await?, None))
+            let headers = &settings.cdp_headers;
+            let url = debugger_url(endpoint, headers, request).await?;
+            Ok((Cdp::connect_within(&url, headers, request, request, dialogs).await?, None))
         }
         None => {
             // A Chrome of ours already on this profile — left by a daemon that
