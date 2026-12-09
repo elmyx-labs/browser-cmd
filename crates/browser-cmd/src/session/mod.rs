@@ -72,11 +72,14 @@ impl Host {
         Session::new(self.clone(), &name, None)
     }
 
-    /// A caller's session, whose tabs are kept in the workspace under its name.
+    /// A caller's session, whose tabs are kept in the workspace under its
+    /// name; `isolated`, they live in a browser context of its own.
     #[must_use]
-    pub(crate) fn named_session(self: &Rc<Self>, name: &str) -> Session {
-        let file = crate::tabs::store::path(self.settings(), name);
-        Session::new(self.clone(), name, Some(file))
+    pub(crate) fn named_session(self: &Rc<Self>, name: &str, isolated: bool) -> Session {
+        let file = crate::tabs::store::path(self.settings(), name, isolated);
+        let mut session = Session::new(self.clone(), name, Some(file));
+        session.book.isolated = isolated;
+        session
     }
 }
 

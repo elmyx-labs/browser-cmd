@@ -507,6 +507,46 @@ fn a_daemon_refuses_the_commands_it_was_told_to_and_a_later_command_cannot_lift_
     stop_owned_daemon(&addr);
 }
 
+/// The client reads `BROWSER_CMD_ISOLATED`, or `isolated` in a config file,
+/// and sends it with each command: a session is isolated or not from its
+/// first one, and a later command that says otherwise is refused until `close`.
+#[test]
+fn a_session_asked_for_cookies_of_its_own_refuses_a_command_that_does_not_ask_until_it_is_closed() {
+    let temp = tempfile::tempdir().unwrap();
+    let addr = daemon_address();
+    let run = |isolated: Option<&str>, args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_browser-cmd"));
+        command.args(args).current_dir(temp.path()).env("HOME", temp.path()).env("BROWSER_CMD_ADDR", &addr);
+        command.env("BROWSER_CMD_SESSION", "own").env("BROWSER_CMD_NO_TRACE", "1");
+        if let Some(isolated) = isolated {
+            command.env("BROWSER_CMD_ISOLATED", isolated);
+        }
+        let output = command.output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+    };
+    let unparsed = run(Some("maybe"), &["console"]);
+    assert!(unparsed.contains("BROWSER_CMD_ISOLATED=\"maybe\" is not a yes or a no"), "{unparsed}");
+    // `console` reads a log and starts no browser, so none is started here.
+    assert!(run(Some("1"), &["console"]).contains("No active tab"));
+    for unasked in [None, Some("no")] {
+        let refused = run(unasked, &["console", "--json"]);
+        assert!(
+            refused.contains(r#""code":"session-mismatch""#)
+                && refused.contains("session cli-own has kept cookies of its own since its first command")
+                && refused.contains("`close` the session and run the command again"),
+            "{refused}"
+        );
+    }
+    std::fs::create_dir_all(temp.path().join(".browser-cmd")).unwrap();
+    std::fs::write(temp.path().join(".browser-cmd/config.toml"), "isolated = true\n").unwrap();
+    assert!(run(None, &["console"]).contains("No active tab"), "the config file asks for it too");
+    std::fs::remove_file(temp.path().join(".browser-cmd/config.toml")).unwrap();
+    assert!(run(None, &["close"]).contains("The session ended"));
+    assert!(run(None, &["console"]).contains("No active tab"), "opened anew, sharing the profile");
+    assert!(run(Some("yes"), &["console"]).contains("has shared the browser profile's cookies"));
+    stop_owned_daemon(&addr);
+}
+
 /// A person's own Chrome is stood in for by a listener under a home of the
 /// test's own, which never lets a connection in: the first command says at
 /// once what it waits for, and a second one makes Chrome ask no second time.

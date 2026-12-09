@@ -57,6 +57,15 @@ async fn chrome_uses_the_authenticated_proxy_and_does_not_fall_back_directly() {
                 let opened = session.execute("navigate", json!({"url":format!("http://{origin}")})).await;
                 if allow {
                     assert!(opened.ok && opened.output.contains("Proxy proof"), "{}", opened.output);
+                    let direct = attempts.load(std::sync::atomic::Ordering::SeqCst);
+                    let mut own = host.session();
+                    own.book.isolated = true;
+                    let apart = own.execute("navigate", json!({"url":format!("http://{origin}/own")})).await;
+                    assert!(apart.ok && apart.output.contains("Proxy proof"), "{}", apart.output);
+                    assert!(
+                        attempts.load(std::sync::atomic::Ordering::SeqCst) > direct,
+                        "a context of the session's own went around the proxy"
+                    );
                     let owner = host.shared().await.unwrap();
                     let proxy_id = owner.process.as_ref().unwrap().proxy.as_ref().unwrap().0.id();
                     let old_cdp = owner.cdp.clone();
