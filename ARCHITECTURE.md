@@ -21,6 +21,7 @@ each part of it, never by `session` or `tools` but for the `cdp` command, which 
 Tests: unit tests sit beside their code; tests that need a real Chrome on local fixtures are in `src/tests/`
 (`#[ignore]`, run with `--include-ignored`); `tests/` drives the built binary.
 
-Outside the crate: `plugin/` is the Claude Code plugin (the agent skill), `.claude-plugin/` its marketplace,
-`package.json` the Pi package manifest, `docs/` the user documentation, `install.sh` and `install.ps1` the
-installers and `.github/workflows/` CI and releases.
+Outside the crate: `skills/` is the agent skill, and the repository root the plugin each host installs
+(`.claude-plugin/`, `plugin.json`, `.agents/plugins/`, `gemini-extension.json`, `package.json`); `npm/` the npm
+launcher, `docs/` the user documentation, `install.sh` and `install.ps1` the installers and
+`.github/workflows/` CI and releases.

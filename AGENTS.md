@@ -1,8 +1,8 @@
 # Working on browser-cmd
 
 browser-cmd is one Rust binary (`crates/browser-cmd`) plus the agent skill that teaches an agent to use it
-(`plugin/skills/browser-cmd/SKILL.md`, installed for Claude Code, Codex and Pi by the installers, shipped
-as a Claude Code plugin and as a Pi package through `package.json`).
+(`skills/browser-cmd/SKILL.md`, installed by the installers for every coding agent they find, and shipped
+through the manifests at the repository root).
 
 ## Build and check
 
@@ -30,7 +30,10 @@ BROWSER_CMD_HEADLESS=1 cargo test --workspace --locked -- --include-ignored --sk
 - `crates/browser-cmd/src/api/command.rs` is the one command catalogue: `--help`, argument parsing and
   dispatch all read it. [docs/commands.md](docs/commands.md) is generated from its help text.
 - `crates/browser-cmd/src/tests/` real-Chrome tests; `crates/browser-cmd/tests/` tests of the built binary.
-- `plugin/` the Claude Code plugin; `.claude-plugin/marketplace.json` lists it.
+- `skills/` the agent skill. The repository root is the plugin every host installs: `.claude-plugin/`
+  (Claude Code, and its marketplace), `plugin.json` and `.agents/plugins/marketplace.json` (Codex, Hermes,
+  Goose), `gemini-extension.json` (Gemini CLI), `package.json` (npm and Pi).
+- `npm/` the npm launcher and the script that makes one package per platform from the release archives.
 - `docs/` user documentation; `install.sh` and `install.ps1` the installers; `.github/workflows/` CI and releases.
 
 ## Branches
@@ -51,7 +54,7 @@ BROWSER_CMD_HEADLESS=1 cargo test --workspace --locked -- --include-ignored --sk
   error. A new one is listed in [docs/configuration.md](docs/configuration.md).
 - A new or changed command updates its `about` text, then `docs/commands.md`, and the skill if an agent
   needs to know.
-- The crate version in `Cargo.toml` and `plugin/.claude-plugin/plugin.json` move together; CI checks it.
+- The crate version in `Cargo.toml` and the version in every manifest move together; CI checks it.
 
 ## Browser hygiene
 

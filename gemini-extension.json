@@ -1,0 +1,5 @@
+{
+  "name": "browser-cmd",
+  "version": "0.2.0",
+  "description": "A real Chrome for AI agents, driven from the shell."
+}
