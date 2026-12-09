@@ -112,12 +112,17 @@ cargo install --locked --git https://github.com/elmyx-labs/browser-cmd browser-c
   what it knows: done, not started, or outcome unknown. A headless browser nobody uses stops by itself.
 - **The page after every action.** An action prints the full tree on a new page and only what changed on a
   page already shown, so the agent needs no separate snapshot call between steps.
+- **Signed in once, used anywhere.** `state save` writes a sign-in to a file and `state load` brings it to
+  a headless browser on a server or in CI. `type @ref env=NAME` types a password that is never a command
+  argument and never shown in an answer, a trace or a log.
+- **Kept to the sites you name.** `sites` limits where the agent may act, `sites_only` where its tabs may
+  go at all, and `deny` which commands the daemon runs. [Security](SECURITY.md) says what each covers.
 - **Several agents at once.** Each workspace gets its own session and tabs on one warm daemon, with no
   flag to pass.
 - **Commands at the level of the task.** `choose` for autocompletes, `extract` for rows, `pages` to read a
   dozen URLs in one call, `evidence`, `verify` and kept tabs to show what the agent saw, not just say it.
 - **One binary, any agent.** A CLI is the one interface every coding agent already has. No SDK, no MCP
-  server, no browser extension.
+  server, no browser extension. `--json` gives a program that wraps it one object per command.
 
 browser-cmd is built for doing a task on someone else's site. For testing your own frontend, with video
 recording, network mocking, device emulation and browsers other than Chrome,

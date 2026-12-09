@@ -283,8 +283,9 @@ async fn dispatch(
                     "busy",
                     format!(
                         "an earlier command in session {id} was still running after {:.0} s. Look at the page \
-                     before going on.{}",
+                     before going on{}{}",
                         (request_deadline - started).as_secs_f64(),
+                        if state.host.awaits_person() { "." } else { "" },
                         allow()
                     ),
                 );

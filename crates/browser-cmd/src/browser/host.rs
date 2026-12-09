@@ -306,9 +306,10 @@ mod tests {
     #[tokio::test]
     async fn a_persons_chrome_is_asked_once_and_waited_for_past_a_commands_own_patience() {
         let temp = tempfile::tempdir().unwrap();
-        let (endpoint, asked) = asking_chrome(std::time::Duration::from_millis(600)).await;
+        let (endpoint, asked) = asking_chrome(std::time::Duration::from_secs(2)).await;
         let mut settings = mine(endpoint, &temp);
-        settings.waits.request = std::time::Duration::from_millis(200);
+        // Wide apart, so a machine busy with other tests still tells the two waits apart.
+        settings.waits.request = std::time::Duration::from_millis(500);
         let host = Host::new(settings);
         assert!(host.awaits_person(), "before anything asked");
         let joining = async {
