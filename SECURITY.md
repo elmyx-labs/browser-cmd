@@ -35,6 +35,11 @@ public issues. Include the version (`browser-cmd --version`), the platform and t
   anything the page shows and make requests with the page's cookies.
 - **`cdp`** sends any Chrome DevTools Protocol method through the tab's DevTools session. Treat it as full
   control of the browser: cookies, storage, network and downloads included.
+- **`BROWSER_CMD_DENY`** (`deny` in a config file) names commands the daemon refuses, for a deployment
+  that has no use for the widest ones: `deny = "eval, cdp, upload"`. The daemon reads it once, when it
+  starts, so an agent cannot lift it by setting the variable on a later command. It is not a sandbox:
+  a process that can run `browser-cmd restart` with another environment, edit the config file or reach
+  Chrome's debugging port is not held by it.
 - **`upload`** only hands a page files inside the workspace; absolute paths and `..` that leave it are
   refused after resolving links.
 - **Downloads** are saved under `<workspace>/media/browser/downloads/`.

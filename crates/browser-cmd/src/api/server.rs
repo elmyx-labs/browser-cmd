@@ -210,6 +210,13 @@ async fn dispatch(
     let Some(command) = crate::api::command::find(&asked.command) else {
         return refuse("404 Not Found");
     };
+    if state.host.settings().deny.iter().any(|denied| denied == command.name) {
+        return not_started(format!(
+            "this daemon refuses {}: BROWSER_CMD_DENY (deny in config.toml) names it. It is not lifted from \
+             a command; whoever set it changes it there and runs `browser-cmd restart`",
+            command.name
+        ));
+    }
     // A client names its own session, so a ref taken by one command
     // process resolves in the next while that session is alive.
     let Some(id) = named else {
@@ -484,6 +491,32 @@ mod http_tests {
                     serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
                 assert_eq!(json["ok"], false, "{reply}");
                 assert_eq!(json["error"], "tool", "{reply}");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_command_the_daemon_was_told_to_refuse_is_not_started_and_the_rest_run() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut state, _temp) = state();
+                let mut settings = state.host.settings().clone();
+                settings.deny = vec!["eval".into(), "console".into()];
+                Rc::get_mut(&mut state).unwrap().host = Host::new(settings);
+                let eval = serde_json::json!({ "command": "eval", "args": { "expression": "1" } });
+                let refused = exchange(state.clone(), &command("s", &eval.to_string())).await;
+                assert!(
+                    refused.starts_with("HTTP/1.1 200") && refused.contains(r#""ok":false"#),
+                    "{refused}"
+                );
+                assert!(
+                    refused.contains("not started") && refused.contains("refuses eval: BROWSER_CMD_DENY"),
+                    "{refused}"
+                );
+                assert!(exchange(state.clone(), &ask("s")).await.contains("refuses console"));
+                assert!(state.sessions.borrow().is_empty(), "a refused command opens no session");
+                let close = command("s", r#"{"command":"close","args":{}}"#);
+                assert!(exchange(state, &close).await.contains(r#""ok":true"#));
             })
             .await;
     }

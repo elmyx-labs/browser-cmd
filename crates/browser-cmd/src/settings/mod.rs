@@ -155,6 +155,8 @@ pub struct Settings {
     /// Hosts, with their subdomains, the agent may act on; empty is everywhere.
     /// Elsewhere a page is read, not clicked, typed into or scripted.
     pub sites: Vec<String>,
+    /// Commands the daemon refuses, by name (`BROWSER_CMD_DENY`).
+    pub deny: Vec<String>,
     /// Follow the agent: a headed browser brings the tab the session turns to
     /// forward, window and all, which takes the person's focus. Off, nothing
     /// is brought forward and the agent's windows stay behind the person's.
@@ -207,6 +209,7 @@ impl Settings {
             attach: None,
             mine: false,
             sites: Vec::new(),
+            deny: Vec::new(),
             follow: false,
             executable: None,
             headless: true,
@@ -255,6 +258,7 @@ impl Settings {
             return Err(Error::Config("BROWSER_CMD_PROXY_HOSTS needs BROWSER_CMD_PROXY".into()));
         }
         settings.sites = hosts("SITES")?;
+        settings.deny = listed(&var("DENY").unwrap_or_default());
         settings.follow = flag("FOLLOW")?.unwrap_or(false);
         if let Some(window) = var("WINDOW") {
             settings.window = window
@@ -304,12 +308,16 @@ impl Settings {
     }
 }
 
+/// The entries of a comma-separated list, without the blanks around and between them.
+fn listed(list: &str) -> Vec<String> {
+    list.split(',').map(str::trim).filter(|entry| !entry.is_empty()).map(str::to_owned).collect()
+}
+
 /// A comma-separated list of host names, lowercased, without a leading dot.
 fn hosts(name: &str) -> Result<Vec<String>> {
-    let hosts: Vec<String> = var(name)
-        .unwrap_or_default()
-        .split(',')
-        .map(|host| host.trim().trim_start_matches('.').to_ascii_lowercase())
+    let hosts: Vec<String> = listed(&var(name).unwrap_or_default())
+        .iter()
+        .map(|host| host.trim_start_matches('.').to_ascii_lowercase())
         .filter(|host| !host.is_empty())
         .collect();
     if let Some(host) =

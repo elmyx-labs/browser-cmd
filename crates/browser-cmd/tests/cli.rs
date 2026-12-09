@@ -241,3 +241,48 @@ fn a_ref_from_one_command_process_clicks_in_the_next() {
     let _ = cli(&dir, &addr, &home, &["close"]);
     stop_owned_daemon(&addr);
 }
+
+/// The daemon refuses the commands it was started to refuse, whatever a later
+/// command's environment says, and a batch stops at the first of them.
+#[test]
+fn a_daemon_refuses_the_commands_it_was_told_to_and_a_later_command_cannot_lift_that() {
+    let temp = tempfile::tempdir().unwrap();
+    let free = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let run = |addr: &str, deny: &str, args: &[&str], stdin: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+            .args(args)
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("BROWSER_CMD_ADDR", addr)
+            .env("BROWSER_CMD_DENY", deny)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+    };
+    let misspelt = run(&free(), "eval, evaluate", &["console"], "");
+    assert!(misspelt.contains("BROWSER_CMD_DENY names \"evaluate\""), "{misspelt}");
+
+    let addr = free();
+    // `console` reads a log and starts no browser, so none is started here.
+    let allowed = run(&addr, "eval, upload", &["console"], "");
+    assert!(allowed.contains("No active tab"), "{allowed}");
+    for later in ["", "console"] {
+        let refused = run(&addr, later, &["eval", "1"], "");
+        assert!(refused.contains("this daemon refuses eval: BROWSER_CMD_DENY"), "{later:?}: {refused}");
+        assert!(run(&addr, later, &["console"], "").contains("No active tab"));
+    }
+    let batched = run(&addr, "", &["batch"], "console\neval 1\nconsole\n");
+    assert!(batched.contains("this daemon refuses eval"), "{batched}");
+    assert!(
+        batched.contains(
+            "batch stopped at step 2 of 3: eval 1\nDone, do not repeat:\n1. console\nNot run:\nconsole"
+        ),
+        "{batched}"
+    );
+    stop_owned_daemon(&addr);
+}
