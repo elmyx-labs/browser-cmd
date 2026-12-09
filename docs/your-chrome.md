@@ -70,6 +70,9 @@ Sign in to the sites the agent should use in that window, leave it open, and wri
 each time; quitting and starting Chrome again keeps the profile. `curl -s http://127.0.0.1:9222/json/version`
 checks that the port answers.
 
+A Chrome on another machine, or a cloud browser, is reached the same way over `https://` or `wss://`:
+see [remote-browser.md](remote-browser.md).
+
 ## What happens in your Chrome
 
 - The daemon reads its settings once, when it starts: after changing `cdp`, run `browser-cmd restart`.
