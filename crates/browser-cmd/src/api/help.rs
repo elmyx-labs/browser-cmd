@@ -53,6 +53,7 @@ Usage:
 Commands. Each prints the page state afterwards — after an action on the same
 document, only what changed — and a @ref from one command resolves in the next.
 --brief (or BROWSER_CMD_BRIEF=1) prints one line for an action that worked.
+--json (or BROWSER_CMD_JSON=1) prints one JSON object instead, for a program.
 Arguments are words where the shape is obvious, and key=value otherwise; a lone
 '{json}' is passed through whole.
 ";

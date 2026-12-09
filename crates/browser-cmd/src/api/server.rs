@@ -195,9 +195,9 @@ async fn dispatch(
 ) -> String {
     let refuse = |status: &str| respond(&state.limits, status, None, String::new());
     // A command that was not started says so and why: nothing happened in the browser.
-    let not_started = |why: String| {
-        let outcome = Outcome::failed(format!("Error: not started, so nothing was done: {why}"), "tool");
-        answer(&state.limits, None, &outcome)
+    let not_started = |code: &str, why: String| {
+        let failed = Outcome::failed(format!("Error: not started, so nothing was done: {why}"), "tool");
+        answer(&state.limits, None, &Outcome { code: Some(code.into()), ..failed })
     };
     let Ok(asked) = serde_json::from_slice::<Request>(body) else {
         return refuse("400 Bad Request");
@@ -218,19 +218,22 @@ async fn dispatch(
     // A request that waited behind the `close` ending its session opens a new one under the name.
     let finished = loop {
         let Some(session) = open(state, &id) else {
-            return not_started(format!(
-                "the daemon already holds {} sessions; `close` one that is done with",
-                state.limits.sessions
-            ));
+            return not_started(
+                "session-limit",
+                format!(
+                    "the daemon already holds {} sessions; `close` one that is done with",
+                    state.limits.sessions
+                ),
+            );
         };
         // The command runs in a task of its own, so its caller can be
         // answered at the deadline while it finishes: dropping it
         // mid-key/gesture would not undo the browser-side effect.
         let (begun, began) = tokio::sync::oneshot::channel();
         let (done, finished) = tokio::sync::oneshot::channel();
-        let worker = (state.clone(), id.clone(), asked.args.clone());
+        let worker = (state.clone(), id.clone(), asked.args.clone(), asked.detailed);
         tokio::task::spawn_local(async move {
-            let (state, id, args) = worker;
+            let (state, id, args, detailed) = worker;
             // A queued request that expires has not started its operation.
             let Ok(mut handler) = tokio::time::timeout_at(request_deadline, session.lock()).await else {
                 return;
@@ -240,8 +243,9 @@ async fn dispatch(
             // command never starts after it was refused.
             if begun.send(current).is_ok() && current {
                 let acting = command.acts(&args);
-                let outcome =
-                    handler.perform(command.name, command.changing, acting, command.run, args).await;
+                let outcome = handler
+                    .perform(command.name, command.changing, acting, command.run, args, detailed)
+                    .await;
                 if handler.ended {
                     state.sessions.borrow_mut().remove(&id);
                 }
@@ -252,11 +256,14 @@ async fn dispatch(
             Ok(Ok(true)) => break finished,
             Ok(Ok(false)) => {}
             _ => {
-                return not_started(format!(
-                    "an earlier command in session {id} was still running after {:.0} s. Look at the page \
+                return not_started(
+                    "busy",
+                    format!(
+                        "an earlier command in session {id} was still running after {:.0} s. Look at the page \
                      before going on",
-                    (request_deadline - started).as_secs_f64()
-                ));
+                        (request_deadline - started).as_secs_f64()
+                    ),
+                );
             }
         }
     };
@@ -484,6 +491,23 @@ mod http_tests {
                     serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
                 assert_eq!(json["ok"], false, "{reply}");
                 assert_eq!(json["error"], "tool", "{reply}");
+                assert_eq!(json["code"], "element-not-found", "{reply}");
+                assert!(json.get("page").is_none(), "the page is data only for a caller that asks: {reply}");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_asks_is_answered_with_the_page_as_data() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (state, _temp) = state();
+                let asked = command("s", r#"{"command":"console","args":{},"detailed":true}"#);
+                let reply = exchange(state, &asked).await;
+                let json: serde_json::Value =
+                    serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+                assert_eq!(json["ok"], true, "{reply}");
+                assert_eq!(json["page"], serde_json::json!({}), "no tab yet, so no part of one: {reply}");
             })
             .await;
     }
@@ -494,12 +518,18 @@ mod http_tests {
             .run_until(async {
                 let (state, _temp) = state();
                 assert!(exchange(state.clone(), &ask("one")).await.starts_with("HTTP/1.1 200"));
-                assert!(exchange(state.clone(), &ask("two")).await.contains("already holds 1 sessions"));
+                let full = exchange(state.clone(), &ask("two")).await;
+                assert!(
+                    full.contains("already holds 1 sessions") && full.contains(r#""code":"session-limit""#),
+                    "{full}"
+                );
                 let session = state.sessions.borrow()["one"].clone();
                 let held = session.lock().await;
                 let queued = exchange(state.clone(), &ask("one")).await;
                 assert!(
-                    queued.contains("not started") && queued.contains("session one was still running"),
+                    queued.contains("not started")
+                        && queued.contains("session one was still running")
+                        && queued.contains(r#""code":"busy""#),
                     "{queued}"
                 );
                 drop(held);
@@ -552,7 +582,9 @@ mod http_tests {
                 let reply = exchange(state.clone(), &slow).await;
                 assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
                 assert!(
-                    reply.contains(r#""error":"unacknowledged""#) && reply.contains("outcome unknown"),
+                    reply.contains(r#""error":"unacknowledged""#)
+                        && reply.contains("outcome unknown")
+                        && !reply.contains(r#""code""#),
                     "{reply}"
                 );
                 let finished = tokio::time::timeout(std::time::Duration::from_secs(30), async {

@@ -42,7 +42,7 @@ pub(crate) fn chrome_to_launch(named: Option<&Path>) -> Result<PathBuf> {
             true => String::new(),
             false => format!(" (found, and passed over as not that: {})", others.join(", ")),
         };
-        Error::Config(format!(
+        Error::NoChrome(format!(
             "cannot find a stable Google Chrome{others}; install it, or name another browser in \
              BROWSER_CMD_EXECUTABLE"
         ))

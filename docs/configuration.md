@@ -69,6 +69,7 @@ closes gracefully, and a new daemon starts with the current settings.
 | `BROWSER_CMD_STOP_IDLE_SECS` | `900` headless, else never | The daemon stops, closing its Chrome, after this long without a command; the next command starts it again, and `tab restore` reopens the kept tabs. Unset, a headless Chrome of browser-cmd's own stops after 15 minutes: nobody reads it, and while it runs, opening Google Chrome on macOS brings up its menu bar with no window instead of your Chrome. A browser with a window or your own Chrome (`mine`) never stops by itself, since you may be reading its tabs. `0` never stops. |
 | `BROWSER_CMD_NO_SPAWN` | no | Yes/no: never start a daemon or a browser. A command fails if no daemon answers, and `--serve` refuses to run. For sandboxes where the browser belongs to someone else. |
 | `BROWSER_CMD_BRIEF` | no | Yes/no: print one line for each action that worked, as `--brief` does. |
+| `BROWSER_CMD_JSON` | no | Yes/no: print one JSON object on stdout for every invocation, as `--json` does; see [JSON output](commands.md#json-output). |
 | `BROWSER_CMD_NO_TRACE` | no | Yes/no: do not write failure traces. |
 
 ### Other variables

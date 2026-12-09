@@ -197,7 +197,12 @@ impl Daemon {
     /// A transport failure is an error; a command that ran and failed is an
     /// outcome with `ok: false`.
     pub(crate) async fn call(&self, command: &str, args: Value) -> Result<Outcome> {
-        let request = serde_json::to_string(&Request { command: command.to_owned(), args })?;
+        self.ask(command, args, false).await
+    }
+
+    /// `call`, the answer carrying the page as data when it is `detailed`.
+    pub(crate) async fn ask(&self, command: &str, args: Value, detailed: bool) -> Result<Outcome> {
+        let request = serde_json::to_string(&Request { command: command.to_owned(), args, detailed })?;
         tokio::time::timeout(self.limits.rpc, self.exchange(request)).await.map_err(|_| {
             Error::Timeout("daemon request; the operation may still be running, verify before retrying")
         })?
