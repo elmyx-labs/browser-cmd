@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+Getting browser-cmd, and giving it to an agent.
+
+- `npm install -g @elmyx-labs/browser-cmd` (and `npx`) installs the release binary for the platform;
+  `cargo install --locked browser-cmd` builds it from crates.io.
+- The skill is `skills/browser-cmd/SKILL.md` at the repository root, where `npx skills add
+  elmyx-labs/browser-cmd` and every host's plugin format look for it. The repository is a plugin for Claude
+  Code, Codex, Hermes and Goose, an extension for Gemini CLI and a package for Pi.
+- The installers also give the skill to Gemini CLI, opencode, Goose and Hermes when they are installed.
+
+What a person signed in to, and what they do not want typed where it can be read.
+
+- `state save FILE` writes the browser's cookies and the localStorage of the session's open tabs to a file
+  in the workspace, in Playwright's storageState format and readable by its owner only; `state load FILE`
+  puts them back, so a sign-in made once in a window or in your own Chrome is there headless, on another
+  machine or profile. `site=HOST` holds either to named hosts, and from your own Chrome only named hosts, or
+  those in `BROWSER_CMD_SITES`, are ever written.
+- `type @ref env=NAME` and `type @ref file=PATH` type a password from the caller's environment or a file:
+  it is never a command argument, and no answer, trace or log shows it.
+
+For a program that wraps the CLI.
+
+- `--json`, before or after the arguments, or `BROWSER_CMD_JSON=1`, prints one JSON object in place of the
+  text: `ok`, the command, the text as `output`, the active tab with its URL and title, every ref of the
+  page state as `elements`, the `files` the command saved, and on failure an `error` with a stable `code`
+  (`element-not-found`, `site-not-allowed`, `busy`, `daemon-unreachable`, `unacknowledged`, …). `batch`
+  answers with one object holding one for each line. Without the flag every command prints what it printed.
+
 ## 0.2.0
 
 What surrounds the commands: telling builds apart, releasing, and finding out what went wrong.
