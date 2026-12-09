@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use tokio::io::AsyncWriteExt;
 
 use crate::api::http::{self, ENDPOINT, Limits, SERVER, SESSION_HEADER};
-use crate::api::wire::Request;
+use crate::api::wire::{ALLOW, AWAITS_PERSON, Request};
 use crate::session::Session;
 use crate::{Error, Host, Outcome, Result};
 
@@ -207,6 +207,19 @@ async fn dispatch(
         let stopping = Outcome { ok: true, output: "stopping".into(), ..Outcome::default() };
         return answer(&state.limits, None, &stopping);
     }
+    if asked.command == AWAITS_PERSON {
+        let awaits = Outcome { ok: state.host.awaits_person(), ..Outcome::default() };
+        return answer(&state.limits, None, &awaits);
+    }
+    // A command that outlasts its deadline while a person has yet to let the
+    // daemon into their Chrome is waiting for them, which its caller can act on.
+    let allow = || match state.host.awaits_person() {
+        true => format!(
+            " It is still {ALLOW}: ask them to, then run the command again. The wait goes on meanwhile, \
+             and restarting the daemon would only make Chrome ask again."
+        ),
+        false => String::new(),
+    };
     let Some(command) = crate::api::command::find(&asked.command) else {
         return refuse("404 Not Found");
     };
@@ -261,8 +274,9 @@ async fn dispatch(
             _ => {
                 return not_started(format!(
                     "an earlier command in session {id} was still running after {:.0} s. Look at the page \
-                     before going on",
-                    (request_deadline - started).as_secs_f64()
+                     before going on.{}",
+                    (request_deadline - started).as_secs_f64(),
+                    allow()
                 ));
             }
         }
@@ -272,9 +286,10 @@ async fn dispatch(
         _ => Outcome::failed(
             format!(
                 "Error: outcome unknown: {} was still running at the daemon's {:.0} s deadline and \
-                 goes on in the background. Look at the page before repeating it.",
+                 goes on in the background. Look at the page before repeating it.{}",
                 command.name,
-                (request_deadline - started).as_secs_f64()
+                (request_deadline - started).as_secs_f64(),
+                allow()
             ),
             "unacknowledged",
         ),
@@ -517,6 +532,44 @@ mod http_tests {
                 assert!(state.sessions.borrow().is_empty(), "a refused command opens no session");
                 let close = command("s", r#"{"command":"close","args":{}}"#);
                 assert!(exchange(state, &close).await.contains(r#""ok":true"#));
+            })
+            .await;
+    }
+
+    /// A person's Chrome that has not been allowed to answer: a command past
+    /// its deadline says what it waits for, and the next joins that wait.
+    #[tokio::test]
+    async fn a_command_waiting_for_a_person_to_allow_their_chrome_says_so_and_the_next_joins_the_wait() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let chrome = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let endpoint = format!("ws://{}/devtools/browser/theirs", chrome.local_addr().unwrap());
+                let asked = Rc::new(RefCell::new(Vec::new()));
+                let held = asked.clone();
+                tokio::task::spawn_local(async move {
+                    while let Ok((unanswered, _)) = chrome.accept().await {
+                        held.borrow_mut().push(unanswered);
+                    }
+                });
+                let (mut state, _temp) = state();
+                let mut settings = state.host.settings().clone();
+                (settings.mine, settings.attach) = (true, Some(endpoint));
+                let state_mut = Rc::get_mut(&mut state).unwrap();
+                (state_mut.host, state_mut.limits.sessions) = (Host::new(settings), 2);
+                let awaits = exchange(state.clone(), &command("one", r#"{"command":"awaits-person"}"#)).await;
+                assert!(awaits.contains(r#""ok":true"#), "{awaits}");
+                let snapshot = r#"{"command":"snapshot","args":{}}"#;
+                for (session, said) in
+                    [("one", "outcome unknown"), ("two", "outcome unknown"), ("one", "not started")]
+                {
+                    let reply = exchange(state.clone(), &command(session, snapshot)).await;
+                    assert!(reply.contains(said), "{session}: {reply}");
+                    assert!(
+                        reply.contains("still waiting for the person to click Allow in Chrome"),
+                        "{reply}"
+                    );
+                }
+                assert_eq!(asked.borrow().len(), 1, "a later command made Chrome ask again");
             })
             .await;
     }

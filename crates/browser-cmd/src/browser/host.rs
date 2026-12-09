@@ -77,10 +77,14 @@ impl Host {
     /// profile that an earlier daemon started is closed too; one this host only
     /// attached to is left as it is.
     pub async fn shutdown(&self) {
-        let slot = self.shared.lock().await;
         // Whatever happens below, the profile is no longer this host's to hold.
         let _released = self.owned.borrow_mut().take();
-        let Some(shared) = slot.as_ref().filter(|_| self.settings.attach.is_none()) else { return };
+        // Nor is one a person has yet to let this host into waited for: that may take them minutes.
+        if self.settings.attach.is_some() {
+            return;
+        }
+        let slot = self.shared.lock().await;
+        let Some(shared) = slot.as_ref() else { return };
         let deadline = tokio::time::Instant::now() + self.settings.waits.close;
         let Some(process) = &shared.process else {
             // No child to wait on: the profile's lock says when it went.
@@ -151,6 +155,15 @@ impl Host {
     /// started or reconnected for another session is waited for.
     pub(crate) async fn running(&self) -> Option<Rc<Shared>> {
         self.shared.lock().await.clone().filter(|shared| shared.cdp.alive())
+    }
+
+    /// Whether a person's own Chrome has yet to let this host in: no browser
+    /// answers, or one is being connected to, which there waits for them to
+    /// click Allow. Asked without waiting for that.
+    pub(crate) fn awaits_person(&self) -> bool {
+        let connected =
+            self.shared.try_lock().is_ok_and(|slot| slot.as_ref().is_some_and(|it| it.cdp.alive()));
+        self.settings.mine && !connected
     }
 
     /// The browser, started on first use and again if it went away. The lock
@@ -247,6 +260,91 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A Chrome that lets each connection in `after` it was made, as a person's
+    /// does once they click Allow, then answers every command: where it
+    /// listens, and how many connections it was asked for.
+    async fn asking_chrome(after: std::time::Duration) -> (String, std::sync::Arc<AtomicUsize>) {
+        use futures_util::{SinkExt, StreamExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}/devtools/browser/its-own", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::Relaxed);
+                tokio::spawn(async move {
+                    tokio::time::sleep(after).await;
+                    let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else { return };
+                    while let Some(Ok(message)) = socket.next().await {
+                        let Ok(request) = serde_json::from_str::<serde_json::Value>(&message.to_string())
+                        else {
+                            continue;
+                        };
+                        let answer = serde_json::json!({ "id": request["id"], "result": {} }).to_string();
+                        let _ = socket.send(answer.into()).await;
+                    }
+                });
+            }
+        });
+        (endpoint, asked)
+    }
+
+    fn mine(endpoint: String, temp: &tempfile::TempDir) -> Settings {
+        let mut settings = Settings::new(temp.path(), temp.path());
+        (settings.mine, settings.attach) = (true, Some(endpoint));
+        settings
+    }
+
+    #[test]
+    fn a_person_gets_minutes_and_not_forever_to_allow_the_connection() {
+        let allow = crate::settings::Waits::default().allow;
+        assert!((120..=600).contains(&allow.as_secs()), "{allow:?}");
+    }
+
+    #[tokio::test]
+    async fn a_persons_chrome_is_asked_once_and_waited_for_past_a_commands_own_patience() {
+        let temp = tempfile::tempdir().unwrap();
+        let (endpoint, asked) = asking_chrome(std::time::Duration::from_millis(600)).await;
+        let mut settings = mine(endpoint, &temp);
+        settings.waits.request = std::time::Duration::from_millis(200);
+        let host = Host::new(settings);
+        assert!(host.awaits_person(), "before anything asked");
+        let joining = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert!(host.awaits_person(), "while the person has not clicked");
+            host.shared().await
+        };
+        let (first, second) = tokio::join!(host.shared(), joining);
+        assert!(
+            Rc::ptr_eq(&first.unwrap(), &second.unwrap()),
+            "the second command joined the first one's wait"
+        );
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "Chrome was asked for more than one connection");
+        assert!(!host.awaits_person());
+    }
+
+    #[tokio::test]
+    async fn a_person_who_never_allows_is_waited_for_once_and_no_longer_than_they_are_given() {
+        let temp = tempfile::tempdir().unwrap();
+        let (endpoint, asked) = asking_chrome(std::time::Duration::from_secs(60)).await;
+        let mut settings = mine(endpoint, &temp);
+        settings.waits.allow = std::time::Duration::from_millis(300);
+        let host = Host::new(settings);
+        let refused = host.shared().await.err().expect("nobody clicked Allow").to_string();
+        assert!(
+            refused.contains("did not let browser-cmd in") && refused.contains("click Allow"),
+            "{refused}"
+        );
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "the wait was one connection, not one tried again");
+        assert!(host.awaits_person());
+        let (waited, stopped) = tokio::join!(host.shared(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::timeout(std::time::Duration::from_millis(100), host.shutdown()).await
+        });
+        assert!(waited.is_err() && stopped.is_ok(), "a daemon waiting for the person could not be stopped");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_profile_belongs_to_one_host_until_that_host_is_gone() {

@@ -3,6 +3,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Asked before a command: whether the daemon's browser is a person's own
+/// Chrome that has not let it in yet, so the command will wait for them.
+pub(crate) const AWAITS_PERSON: &str = "awaits-person";
+
+/// What a caller is told a command is doing while a person's Chrome has not let the daemon in.
+pub(crate) const ALLOW: &str = "waiting for the person to click Allow in Chrome, which asks \"Allow remote \
+                                debugging?\" before it lets browser-cmd in";
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Request {
     pub(crate) command: String,

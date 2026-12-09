@@ -97,6 +97,9 @@ impl Default for Limits {
 #[derive(Clone, Debug)]
 pub struct Waits {
     pub launch: Duration,
+    /// How long a person gets to click Allow when their own Chrome asks whether
+    /// to let a connection in: they may be in another window, or away from the desk.
+    pub allow: Duration,
     /// One DevTools call.
     pub request: Duration,
     /// How long a site gets to start answering a navigation before loading is stopped.
@@ -123,6 +126,7 @@ impl Default for Waits {
         let seconds = Duration::from_secs_f64;
         Self {
             launch: seconds(20.0),
+            allow: seconds(300.0),
             request: seconds(20.0),
             navigate: seconds(10.0),
             settle: seconds(4.0),

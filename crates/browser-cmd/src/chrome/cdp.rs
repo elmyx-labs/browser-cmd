@@ -77,11 +77,23 @@ impl Cdp {
     /// Connect, and answer every dialog a page opens from then on as `dialogs`
     /// says, at once, because a dialog left standing stops its tab.
     pub(crate) async fn connect(url: &str, timeout: Duration, dialogs: Dialogs) -> Result<Self> {
+        Self::connect_within(url, timeout, timeout, dialogs).await
+    }
+
+    /// [`Cdp::connect`], given `patience` to be let in: one connection, held
+    /// open for as long, where a person has to allow it. Each command after
+    /// that still gets `timeout`.
+    pub(crate) async fn connect_within(
+        url: &str,
+        patience: Duration,
+        timeout: Duration,
+        dialogs: Dialogs,
+    ) -> Result<Self> {
         // The browser answers in one message however large the page is: a size
         // limit here would close the connection on the pages that most need reading.
         let unlimited = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
         let connecting = tokio_tungstenite::connect_async_with_config(url, Some(unlimited), false);
-        let (socket, _) = tokio::time::timeout(timeout, connecting)
+        let (socket, _) = tokio::time::timeout(patience, connecting)
             .await
             .map_err(|_| Error::Tool(format!("connecting to {url} timed out")))?
             .map_err(|error| {

@@ -24,7 +24,12 @@ close tabs it should not see, and read [SECURITY.md](../SECURITY.md#attaching-to
    For one command, `BROWSER_CMD_CHROME=mine browser-cmd …` does the same.
 3. On the agent's first command Chrome comes forward and asks **Allow remote debugging?** Click
    **Allow**; a banner then says the browser is being controlled by automated test software. browser-cmd
-   connects once per daemon, so this happens once per session of work. After it nothing brings Chrome
+   connects once per daemon, so this happens once per session of work. Take your time: the command
+   says at once, on stderr, that it is waiting for you to click Allow, and the daemon holds that one
+   connection open for five minutes, so Chrome asks once however long you take within them. A command
+   answers after 100 seconds that it is still waiting; run again, or run meanwhile, it joins the same
+   wait and Chrome does not ask a second time. Past five minutes, after you dismiss the prompt, or
+   after `browser-cmd restart`, the next command makes Chrome ask anew. After it nothing brings Chrome
    forward: the agent's tabs open in windows of their own behind yours, and switching, checking and
    screenshots leave your focus where it is. To watch the agent work instead, set `follow = true` in the
    config file: the tab it turns to then comes forward, with Chrome.
