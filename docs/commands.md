@@ -23,7 +23,9 @@ browser-cmd … --json             one JSON object on stdout instead of the text
 
 The first command starts the daemon in the background when nothing answers at `BROWSER_CMD_ADDR`. The
 daemon holds one Chrome and one session per caller: by default one per workspace (the git work tree
-around the working directory), or the one named by `BROWSER_CMD_SESSION`.
+around the working directory), or the one named by `BROWSER_CMD_SESSION`. Sessions share the browser's
+cookies unless `BROWSER_CMD_ISOLATED=1` gives one
+[cookies of its own](configuration.md#a-session-with-cookies-of-its-own).
 
 ### Arguments
 
@@ -115,6 +117,7 @@ which stderr names as `kind=`; the others are a kind told apart further.
 | `no-browser` | No stable Google Chrome was found to launch. | No. |
 | `busy` | Not started: an earlier command in the same session was still running when the deadline came. | Not by this command; look at the page before going on. |
 | `session-limit` | Not started: the daemon holds as many sessions as it allows; `close` one. | No. |
+| `session-mismatch` | Not started: the session was opened with `BROWSER_CMD_ISOLATED` and this command does not ask for it, or the other way round; `close` the session or use another `BROWSER_CMD_SESSION`. | No. |
 | `command-refused` | Not started: `BROWSER_CMD_DENY` names this command on the daemon. | No. |
 | `site-not-allowed` | The command acts on a page outside `BROWSER_CMD_SITES`. | No. |
 | `element-not-found` | The ref or name does not address one element of the current page: unknown, from a page that is gone, re-rendered, or shared by several elements. `elements` has the refs to choose from. | No. |
@@ -365,8 +368,8 @@ End this session: close its tabs, give back borrowed ones, and leave kept ones o
 | `tab unkeep [tN]` | Undo `keep`. |
 | `tab check` | Look at every tab now and save a screenshot of each kept one; reopens nothing. |
 | `tab tidy` | Close the tabs that are not kept. |
-| `tab use N\|ID\|active` | Borrow a tab no session holds, such as one a person opened, `active` the one in front of them; it is never closed. |
+| `tab use N\|ID\|active` | Borrow a tab no session holds, such as one a person opened, `active` the one in front of them; it is never closed, and stays in the browser context it is in even when the session has one of its own. |
 | `tab give tN to=SESSION` | Hand a tab to another session. |
-| `tab restore [tN]` | Reopen a kept tab listed `gone (earlier run)` after the daemon restarted. |
+| `tab restore [tN]` | Reopen a kept tab listed `gone (earlier run)` after the daemon restarted; an isolated session's comes back in its new context, signed out. |
 
 `action=`, `id=`, `url=`, `label=` and `to=` say the same as pairs.

@@ -66,6 +66,7 @@ closes gracefully, and a new daemon starts with the current settings.
 | --- | --- | --- |
 | `BROWSER_CMD_ADDR` | the default daemon's | `HOST:PORT` of the daemon, for both the client and `--serve` without an address. A client only starts a daemon itself on a loopback address. Unset, there is one default daemon for each user (and one beside it under `BROWSER_CMD_CHROME=mine`): it listens on `127.0.0.1:7788` (`127.0.0.1:7789`) when that port is free and on any free one when another program has it, and writes where to `~/.browser-cmd/daemon.addr` (`daemon-mine.addr`), where every command finds it. |
 | `BROWSER_CMD_SESSION` | one per workspace | Session name. By default every command in the same workspace shares one session (its tabs and refs); a name gives two callers in one workspace separate sessions. |
+| `BROWSER_CMD_ISOLATED` | no | Yes/no: the session keeps cookies of its own. Every tab it opens lives in a browser context that belongs to the session alone, so its cookies, localStorage and cache are not the profile's and not another session's, and end with the session. Each command reads it and sends it to the daemon; a session is isolated or not from its first command. See [A session with cookies of its own](#a-session-with-cookies-of-its-own). |
 | `BROWSER_CMD_WORKSPACE` | git work tree, else the working directory | The workspace root: what the default session is named after, and, for the daemon, where its files go (see below). |
 | `BROWSER_CMD_RPC_TOKEN` | one the daemon makes | Bearer token the client sends and the daemon requires. A loopback daemon without one makes its own and keeps it in `~/.browser-cmd/daemon-ADDRESS.token`, readable by its user only. Required for a daemon listening off loopback. Visible ASCII only. |
 | `BROWSER_CMD_RPC_SECS` | `600` | Client-side deadline for one command, in seconds. The daemon also answers each request within 100 seconds (or this value, if lower) and reports the outcome as unknown when a command runs longer. |
@@ -83,6 +84,54 @@ closes gracefully, and a new daemon starts with the current settings.
 - `HOME`: the daemon's home directory is `$HOME/.browser-cmd` (the current directory's `.browser-cmd` if
   `HOME` is unset).
 
+## A session with cookies of its own
+
+Sessions on one daemon share one Chrome profile: a sign-in made by one is there for all, and so is a
+sign-out, a switched account or a site's rate limit. `BROWSER_CMD_ISOLATED=1` (`isolated = true` in a
+config file) gives the session of the command a browser context of its own instead, as an Incognito
+window is one: every tab the session opens lives there, with cookies, localStorage and cache no other
+session and no tab of the profile sees. Two agents can be signed in to one site as two users.
+
+```sh
+BROWSER_CMD_SESSION=buyer BROWSER_CMD_ISOLATED=1 browser-cmd state load buyer.json
+BROWSER_CMD_SESSION=buyer BROWSER_CMD_ISOLATED=1 browser-cmd navigate https://shop.example/orders
+```
+
+- **From the first command.** The setting belongs to the client, not the daemon, and is read by every
+  command. A session is isolated or not from its first one. A later command that says otherwise is not
+  run: it answers with the code `session-mismatch`, names the session and says to `close` it or to use
+  another `BROWSER_CMD_SESSION`. Tabs are never moved from one context to another. `close` is the one
+  command that runs either way. Set it where every command of the agent sees it: the workspace's
+  `.browser-cmd/config.toml`, or the agent's environment.
+- **Signing in.** An isolated session starts signed out everywhere. `state load FILE` sets a saved
+  sign-in in the session's own context and nowhere else; `state save FILE` writes the session's own
+  cookies, never the profile's.
+- **When it ends.** `close` closes the session's tabs and its context, cookies with them. A session
+  let go after `BROWSER_CMD_IDLE_SECS` loses its context and the tabs in it the same way, where a
+  session sharing the profile only lets go of tabs that stay open. A kept tab is left open in both
+  cases, and its context with it, until a session of the same name, isolated again, closes it.
+- **`retry-clean`** opens the page in a fresh context that becomes the session's own: later tabs open
+  there, and the context left is closed once no tab of the session is in it. `keep_signin=true`
+  carries the site's cookies from the session's context, not from the profile.
+- **`tab use`** borrows a tab where it is. A person's tab stays in the context it was opened in, with
+  the cookies there, and the answer says so; a tab the session opens from it is in the session's own.
+- **After a restart.** The context lives in the browser's memory and ends with the browser.
+  `browser-cmd restart`, or a daemon stopped for being unused, closes browser-cmd's own Chrome: the
+  session's next command says its context is gone, the session starts with
+  none of its cookies, tabs that were not kept are gone, and `tab restore` reopens the kept ones at
+  their addresses in the session's new context, signed out. A daemon that finds the browser still
+  running, as with a Chrome it attached to, takes the context back with its tabs and cookies. The
+  tab records of an isolated session are kept apart from those of a session of the same name that
+  shares the profile, so neither takes back the other's tabs.
+- **What stays the browser's.** The proxy, the user agent and client hints, the screen, the time zone
+  and the downloads folder are those of every tab. The list of languages is not always: Chrome
+  builds it for such a context from the first language named and its own, so with the default
+  `en-US,en` it is the same, while on an English Chrome `fr-FR,fr` is presented as
+  `fr-FR,fr,en-US,en` and `en-GB,en,fr` as `en-GB,en-US,en`, in `navigator.languages` and in
+  `Accept-Language`. Extensions do not run there unless they are allowed in Incognito.
+- **In your own Chrome** it is an Incognito-like window of its own behind yours, without your
+  sign-ins; see [your-chrome.md](your-chrome.md#what-happens-in-your-chrome).
+
 ## What is typed, and how
 
 `type` presses a key for every character a US keyboard has, held as a finger holds it and with Shift
@@ -96,7 +145,7 @@ watches for keystrokes sees the difference.
 | Path | What is there |
 | --- | --- |
 | `~/.browser-cmd/browser/default/` | The default Chrome profile, plus `browser-cmd-launch`, the command line it was started with (a Chrome left running on the profile is reused only if it matches). |
-| `<workspace>/.browser-cmd/` | Session tab records (`tabs-*.json`), long text and network bodies saved whole (`text-NNNN.txt`, …); the newest 200 of each kind are kept. |
+| `<workspace>/.browser-cmd/` | Session tab records (`tabs-*.json`; an isolated session's apart from the shared one's of that name), long text and network bodies saved whole (`text-NNNN.txt`, …); the newest 200 of each kind are kept. |
 | `<workspace>/media/browser/` | Screenshots and saved documents (such as PDFs). |
 | `<workspace>/media/browser/downloads/` | Files the page downloads. |
 | `./.browser-cmd/used` | An empty marker that browser-cmd ran a command in this directory. |

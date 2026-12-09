@@ -85,6 +85,13 @@ checks that the port answers.
   it. With no `sites` named it may act everywhere. With `sites_only = true` its tabs, and a tab of
   yours while it is borrowed, open no page outside them either; your other tabs are left as they
   are. [SECURITY.md](../SECURITY.md#keeping-the-agent-to-named-sites) says what that does not cover.
+- With `isolated = true` (`BROWSER_CMD_ISOLATED=1`) the session's tabs open in a browser context of
+  its own in your Chrome, as an Incognito window is one: a window of its own behind yours, like its
+  other tabs, without your sign-ins, history or extensions (unless you allowed one in Incognito),
+  and with cookies your own tabs and other sessions never see. Sign it in with `state load FILE`. A
+  tab of yours it borrows with `tab use` stays your tab, in your profile, with your cookies.
+  `browser-cmd close` closes that window and its context; a kept tab stays open in it. Since your
+  Chrome outlives the daemon, a daemon started again takes the context back as it was.
 - `retry-clean` opens the page again in a fresh isolated context, without your sign-ins unless it is
   given `keep_signin=true`, which carries over that site's cookies.
 - `state save FILE site=HOST` writes that site's cookies, and the localStorage of the pages the session
