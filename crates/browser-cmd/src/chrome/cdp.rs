@@ -199,6 +199,16 @@ impl Cdp {
         self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets()).await.map(drop)
     }
 
+    /// Hold every tab prepared from here on to these sites, and each window
+    /// one of them opens, attached to at its start so its first request is held too.
+    pub(crate) async fn bound(&self, sites: Vec<String>) -> Result<()> {
+        self.events().boundary.sites = sites;
+        self.events().joining = true;
+        let held = self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets()).await;
+        self.events().joining = false;
+        held.map(drop)
+    }
+
     /// The browser's own user agent.
     pub(crate) async fn user_agent(&self) -> Result<String> {
         let version = self.call(None, "Browser.getVersion", json!({})).await?;

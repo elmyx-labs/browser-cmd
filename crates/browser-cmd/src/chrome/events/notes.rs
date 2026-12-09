@@ -34,6 +34,10 @@ pub(crate) enum Note {
         status: u64,
     },
     Crashed,
+    /// A top-level navigation to a host outside the sites allowed, stopped before it left.
+    Outside {
+        host: String,
+    },
 }
 
 #[derive(Default)]

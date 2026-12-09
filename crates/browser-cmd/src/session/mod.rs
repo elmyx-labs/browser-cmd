@@ -127,6 +127,11 @@ impl Session {
         // follows it, and a command that ends without after() is followed here.
         let restored = crate::tabs::begin(self, changing, acting).await;
         let mut result = match self.outside_sites(name).await {
+            _ if name == "cdp" && self.settings().sites_only => Err(Error::Tool(
+                "cdp is refused while BROWSER_CMD_SITES_ONLY keeps the agent's tabs on the sites allowed: a raw \
+                 DevTools method could lift that"
+                    .into(),
+            )),
             Some(host) => Err(Error::Tool(format!(
                 "acting on {host} is outside the sites allowed ({}); the page can be read, not acted on",
                 self.host.settings().sites.join(", ")

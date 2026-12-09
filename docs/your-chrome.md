@@ -77,7 +77,9 @@ checks that the port answers.
   touches one only when it borrows it: `tab use active` takes the tab in front of you, `tab use N` one
   by its number in `tab list`.
 - Outside the `sites` named, the agent can read a page but not click, type, upload or run scripts on
-  it. With no `sites` named it may act everywhere.
+  it. With no `sites` named it may act everywhere. With `sites_only = true` its tabs, and a tab of
+  yours while it is borrowed, open no page outside them either; your other tabs are left as they
+  are. [SECURITY.md](../SECURITY.md#keeping-the-agent-to-named-sites) says what that does not cover.
 - `retry-clean` opens the page again in a fresh isolated context, without your sign-ins unless it is
   given `keep_signin=true`, which carries over that site's cookies.
 - `browser-cmd close` ends the session: its tabs close, borrowed ones go back to you and kept ones stay

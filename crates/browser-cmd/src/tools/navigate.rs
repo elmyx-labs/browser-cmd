@@ -27,7 +27,7 @@ pub(crate) async fn navigate(session: &mut Session, args: Value) -> Result<Strin
         "back" => -1,
         "forward" => 1,
         _ => {
-            let url = web_url(&args.url)?;
+            let url = session.settings().opens(web_url(&args.url)?)?;
             // A kept tab holds evidence and a borrowed one is somebody else's:
             // going elsewhere from either is going there in a new tab, unless here.
             let kept = session

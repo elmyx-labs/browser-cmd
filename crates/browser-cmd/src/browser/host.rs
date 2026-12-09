@@ -163,6 +163,9 @@ impl Host {
         if let Some(identity) = identity {
             cdp.disguise(identity.overrides()).await?;
         }
+        if self.settings.sites_only {
+            cdp.bound(self.settings.sites.clone()).await?;
+        }
         Ok(())
     }
 

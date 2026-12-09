@@ -155,6 +155,9 @@ pub struct Settings {
     /// Hosts, with their subdomains, the agent may act on; empty is everywhere.
     /// Elsewhere a page is read, not clicked, typed into or scripted.
     pub sites: Vec<String>,
+    /// The agent's tabs load no top-level document from a host outside `sites`
+    /// (`BROWSER_CMD_SITES_ONLY`); see `chrome/boundary.rs`.
+    pub sites_only: bool,
     /// Commands the daemon refuses, by name (`BROWSER_CMD_DENY`).
     pub deny: Vec<String>,
     /// Follow the agent: a headed browser brings the tab the session turns to
@@ -209,6 +212,7 @@ impl Settings {
             attach: None,
             mine: false,
             sites: Vec::new(),
+            sites_only: false,
             deny: Vec::new(),
             follow: false,
             executable: None,
@@ -258,6 +262,10 @@ impl Settings {
             return Err(Error::Config("BROWSER_CMD_PROXY_HOSTS needs BROWSER_CMD_PROXY".into()));
         }
         settings.sites = hosts("SITES")?;
+        settings.sites_only = flag("SITES_ONLY")?.unwrap_or(false);
+        if settings.sites_only && settings.sites.is_empty() {
+            return Err(Error::Config("BROWSER_CMD_SITES_ONLY needs BROWSER_CMD_SITES".into()));
+        }
         settings.deny = listed(&var("DENY").unwrap_or_default());
         settings.follow = flag("FOLLOW")?.unwrap_or(false);
         if let Some(window) = var("WINDOW") {
@@ -306,6 +314,20 @@ impl Settings {
     pub fn allows(&self, host: &str) -> bool {
         self.sites.is_empty() || self.sites.iter().any(|site| crate::web::within(host, site))
     }
+
+    /// An address the agent asked a tab to open, unless its tabs are kept to
+    /// the sites allowed and it is outside them.
+    pub(crate) fn opens(&self, url: url::Url) -> Result<url::Url> {
+        let host = url.host_str().unwrap_or_default();
+        if self.sites_only && !self.allows(host) {
+            return Err(Error::Tool(format!(
+                "{host} is outside the sites allowed ({}), and BROWSER_CMD_SITES_ONLY keeps the agent's tabs \
+                 on them: nothing was opened",
+                self.sites.join(", ")
+            )));
+        }
+        Ok(url)
+    }
 }
 
 /// The entries of a comma-separated list, without the blanks around and between them.
@@ -340,6 +362,16 @@ mod tests {
         settings.sites = vec!["example.test".into()];
         assert!(settings.allows("example.test") && settings.allows("mail.example.test"));
         assert!(!settings.allows("notexample.test") && !settings.allows("example.test.evil"));
+        let open = |settings: &Settings, url: &str| settings.opens(url::Url::parse(url).unwrap());
+        assert!(open(&settings, "https://elsewhere.test/").is_ok(), "read anywhere unless kept to the sites");
+        settings.sites_only = true;
+        assert!(open(&settings, "https://mail.example.test/inbox").is_ok());
+        let refused = open(&settings, "https://elsewhere.test/?q=1").unwrap_err().to_string();
+        assert!(
+            refused.contains("elsewhere.test is outside the sites allowed (example.test)")
+                && refused.contains("BROWSER_CMD_SITES_ONLY"),
+            "{refused}"
+        );
     }
 
     #[test]

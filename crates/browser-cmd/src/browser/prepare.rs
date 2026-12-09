@@ -18,6 +18,7 @@ impl Shared {
 
 /// What every new tab is told before it loads anything.
 pub(crate) async fn prepare(settings: &Settings, tab: &Tab, identity: Option<&Identity>) -> Result<()> {
+    crate::chrome::boundary::hold(tab).await?;
     tab.call("Accessibility.enable", json!({})).await?;
     watch_frames(tab).await?;
     // The browser's own log — errors, blocked requests, CSP — for `console` to
