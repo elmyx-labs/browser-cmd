@@ -35,6 +35,13 @@ public issues. Include the version (`browser-cmd --version`), the platform and t
   anything the page shows and make requests with the page's cookies.
 - **`cdp`** sends any Chrome DevTools Protocol method through the tab's DevTools session. Treat it as full
   control of the browser: cookies, storage, network and downloads included.
+- **`type @ref env=NAME`** and **`type @ref file=PATH`** type a password or token without it being a
+  command argument: the command reads the variable or file itself and sends the text to the daemon in the
+  request body, so it is not in the process list, the shell history, the trace of a failed command or the
+  daemon's log. The answer says how many characters were typed and from where, and every later answer of
+  that session shows `[typed from NAME]` wherever the text would appear verbatim, such as a text field
+  that echoes its value. A screenshot still shows what the page shows, and a page that transforms the
+  text shows the transformed text.
 - **`upload`** only hands a page files inside the workspace; absolute paths and `..` that leave it are
   refused after resolving links.
 - **Downloads** are saved under `<workspace>/media/browser/downloads/`.
@@ -70,7 +77,8 @@ find it can use the upstream. Requests do not fall back to a direct connection w
   screenshots, saved documents and downloads.
 - `.browser-cmd/traces/` in the working directory gets one file per failed command, readable by its owner
   only, with the command line and the page's console log; the last 50 are kept. The text a `type` typed
-  is left out, since it may be a password; other commands are recorded as given. Set
+  is left out, since it may be a password (`env=NAME` and `file=PATH` are kept: they name where it came
+  from); other commands are recorded as given. Set
   `BROWSER_CMD_NO_TRACE=1` to disable.
 - `~/.browser-cmd/daemon-ADDRESS.log` holds what the daemon said outside any command: its start, and the
   error or panic it ended on.

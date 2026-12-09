@@ -138,26 +138,28 @@ pub const CATALOGUE: &[Command] = &[
     },
     Command {
         name: "type",
-        usage: "[@ref] TEXT… [submit]",
+        usage: "[@ref] TEXT… | env=NAME | file=PATH [submit]",
         about: "Replace the text of a field by typing it key by key, then press Enter if asked to \
                 submit. A date, time, colour or range field is given the text as its value. An empty \
                 string clears the field. A lone TEXT with no ref goes in at the caret of whatever has \
                 focus — an editor with no ref, a canvas document, a sheet cell, a frame's rich text — \
                 after a click has put it there; a line break in it (from stdin: type - <<'EOF') is \
-                entered as the Enter key.",
+                entered as the Enter key. env=NAME types the value of that environment variable of \
+                the calling process and file=PATH the contents of that file, for a password or a \
+                token: it is never a command argument, the answer says only how many characters were \
+                typed and from where, and where a later answer of the session would show it, a \
+                placeholder stands instead.",
         parse: |rest| {
             if let [text] | [text, _] = rest
                 && !text.starts_with('@')
                 && rest.get(1).is_none_or(|word| word == "submit")
             {
-                let text = match text.as_str() {
-                    "-" => {
-                        let text = std::io::read_to_string(std::io::stdin())?;
-                        text.strip_suffix('\n').unwrap_or(&text).to_owned()
-                    }
-                    _ => text.clone(),
-                };
-                return Ok(json!({ "text": text, "submit": rest.len() == 2 }));
+                let submit = rest.len() == 2;
+                if text == "-" {
+                    let text = std::io::read_to_string(std::io::stdin())?;
+                    return Ok(json!({ "text": text.strip_suffix('\n').unwrap_or(&text), "submit": submit }));
+                }
+                return from_caller(json!({ "text": text, "submit": submit }));
             }
             let (reference, tail) = rest.split_first().ok_or_else(|| needs("type", "text"))?;
             if tail.is_empty() {
@@ -165,7 +167,7 @@ pub const CATALOGUE: &[Command] = &[
             }
             let submit = tail.len() > 1 && tail.last().is_some_and(|word| word == "submit");
             let words = if submit { &tail[..tail.len() - 1] } else { tail };
-            Ok(json!({ "ref": reference, "text": words.join(" "), "submit": submit }))
+            from_caller(json!({ "ref": reference, "text": words.join(" "), "submit": submit }))
         },
         changing: true,
         run: run!(crate::tools::keyboard::type_text),
@@ -609,6 +611,16 @@ fn drag(rest: &[String]) -> Result<Value> {
     }
 }
 
+/// `type`'s text taken from the variable or file it names, with that name as
+/// `secret`: read here, in the calling process, so the daemon is sent the text
+/// and never the command line it was kept out of.
+fn from_caller(mut args: Value) -> Result<Value> {
+    if let Some((text, from)) = crate::api::secret::named(args["text"].as_str().unwrap_or_default())? {
+        (args["text"], args["secret"]) = (json!(text), json!(from));
+    }
+    Ok(args)
+}
+
 /// A leading word without `=` is what to find; the rest are pairs.
 fn find_then_pairs(rest: &[String]) -> Result<Value> {
     Ok(match rest.first() {
@@ -771,6 +783,22 @@ mod tests {
             arguments("type", &["Search".into(), "kettle".into()]).unwrap(),
             json!({"ref":"Search", "text":"kettle", "submit":false})
         );
+    }
+
+    #[test]
+    fn type_reads_its_text_from_the_variable_named_and_says_which() {
+        let path = std::env::var("PATH").unwrap();
+        assert_eq!(
+            arguments("type", &["@e1a.1".into(), "env=PATH".into(), "submit".into()]).unwrap(),
+            json!({"ref":"@e1a.1", "text":path, "submit":true, "secret":"PATH"})
+        );
+        assert_eq!(
+            arguments("type", &["env=PATH".into()]).unwrap(),
+            json!({"text":path, "submit":false, "secret":"PATH"})
+        );
+        let missing = arguments("type", &["@e1a.1".into(), "env=BROWSER_CMD_TEST_NO_SUCH_VARIABLE".into()]);
+        assert!(missing.unwrap_err().to_string().contains("BROWSER_CMD_TEST_NO_SUCH_VARIABLE is not set"));
+        assert!(arguments("type", &["@e1a.1".into(), "file=/no/such/file".into()]).is_err());
     }
 
     #[test]

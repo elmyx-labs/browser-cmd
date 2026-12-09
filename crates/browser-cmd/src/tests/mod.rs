@@ -129,6 +129,7 @@ mod reading;
 mod refs;
 mod replies;
 mod scroll;
+mod secrets;
 mod sites;
 mod stealth;
 mod submission;

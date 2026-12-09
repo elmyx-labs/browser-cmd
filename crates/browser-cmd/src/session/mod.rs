@@ -50,6 +50,9 @@ pub(crate) struct Session {
     pub(crate) hand: Hand,
     pub(crate) output: Output,
     awareness: Awareness,
+    /// What this session typed from a variable or a file, and the name it came
+    /// by: no answer of the session shows it.
+    secrets: Vec<(String, String)>,
     /// The running command named an element the document does not have.
     missed: std::cell::Cell<bool>,
     /// When its last command finished, so an idle session can be let go.
@@ -86,6 +89,7 @@ impl Session {
             document: Document::new(),
             parked: std::collections::HashMap::new(),
             output: Output::new(),
+            secrets: Vec::new(),
             missed: std::cell::Cell::new(false),
             used: std::time::Instant::now(),
             ended: false,
@@ -125,6 +129,12 @@ impl Session {
         let asked = args.to_string();
         // What is open before an action that may open or close a tab; after()
         // follows it, and a command that ends without after() is followed here.
+        if let (Some(text), Some(from)) = (args["text"].as_str(), args["secret"].as_str())
+            && !text.is_empty()
+            && !self.secrets.iter().any(|(known, _)| known == text)
+        {
+            self.secrets.push((text.to_owned(), from.to_owned()));
+        }
         let restored = crate::tabs::begin(self, changing, acting).await;
         let mut result = match self.outside_sites(name).await {
             Some(host) => Err(Error::Tool(format!(
@@ -187,6 +197,10 @@ impl Session {
         if let Some(awareness) = awareness {
             output.push_str("\n\n");
             output.push_str(&awareness);
+        }
+        // A field that echoes its value, an error that quotes it, a later reading.
+        for (text, from) in &self.secrets {
+            output = output.replace(text, &format!("[typed from {from}]"));
         }
         match result {
             Ok(_) => Outcome {

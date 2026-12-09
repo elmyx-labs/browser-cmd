@@ -109,10 +109,10 @@ Press on one element or point, travel to another with the button held, and let g
 ### type
 
 ```
-browser-cmd type [@ref] TEXT… [submit]
+browser-cmd type [@ref] TEXT… | env=NAME | file=PATH [submit]
 ```
 
-Replace the text of a field by typing it key by key, then press Enter if asked to submit. A date, time, colour or range field is given the text as its value. An empty string clears the field. A lone TEXT with no ref goes in at the caret of whatever has focus — an editor with no ref, a canvas document, a sheet cell, a frame's rich text — after a click has put it there; a line break in it (from stdin: type - <<'EOF') is entered as the Enter key.
+Replace the text of a field by typing it key by key, then press Enter if asked to submit. A date, time, colour or range field is given the text as its value. An empty string clears the field. A lone TEXT with no ref goes in at the caret of whatever has focus — an editor with no ref, a canvas document, a sheet cell, a frame's rich text — after a click has put it there; a line break in it (from stdin: type - <<'EOF') is entered as the Enter key. env=NAME types the value of that environment variable of the calling process and file=PATH the contents of that file, for a password or a token: it is never a command argument, the answer says only how many characters were typed and from where, and where a later answer of the session would show it, a placeholder stands instead.
 
 ### select
 
