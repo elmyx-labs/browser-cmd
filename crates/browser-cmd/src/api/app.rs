@@ -64,7 +64,18 @@ pub(crate) fn home() -> std::path::PathBuf {
 /// The daemon's settings: its home under `$HOME`, its workspace the one its
 /// spawner is in, not the directory within it.
 pub(crate) fn settings() -> Result<Settings> {
-    Settings::from_env(&home(), &crate::workspace::root(&std::env::current_dir()?))
+    refusing_commands(Settings::from_env(&home(), &crate::workspace::root(&std::env::current_dir()?))?)
+}
+
+/// The settings, once every command they have the daemon refuse is one it runs:
+/// a misspelt name would otherwise refuse nothing and say nothing.
+fn refusing_commands(settings: Settings) -> Result<Settings> {
+    match settings.deny.iter().find(|name| command::find(name).is_none()) {
+        Some(unknown) => Err(Error::Config(format!(
+            "BROWSER_CMD_DENY names {unknown:?}, which is not a command the daemon runs; see --help"
+        ))),
+        None => Ok(settings),
+    }
 }
 
 /// What the daemon says outside any command — that it started, a panic, the
@@ -233,6 +244,19 @@ fn stop_idle(settings: &Settings) -> Option<std::time::Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_told_to_refuse_a_command_it_does_not_run_does_not_start() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = Settings::new(temp.path(), temp.path());
+        settings.deny = vec!["eval".into(), "cdp".into(), "upload".into()];
+        assert!(refusing_commands(settings.clone()).is_ok());
+        for unknown in ["evaluate", "batch", "Eval"] {
+            settings.deny = vec!["eval".into(), unknown.into()];
+            let refused = refusing_commands(settings.clone()).unwrap_err().to_string();
+            assert!(refused.contains("BROWSER_CMD_DENY") && refused.contains(unknown), "{refused}");
+        }
+    }
 
     #[test]
     fn only_an_own_headless_chrome_stops_by_default_once_unused() {

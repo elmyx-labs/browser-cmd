@@ -21,6 +21,16 @@ What a person signed in to, and what they do not want typed where it can be read
 - `type @ref env=NAME` and `type @ref file=PATH` type a password from the caller's environment or a file:
   it is never a command argument, and no answer, trace or log shows it.
 
+Where the agent may go, and what it may run.
+
+- `BROWSER_CMD_SITES_ONLY` keeps the agent's tabs on the sites named in `BROWSER_CMD_SITES`: an address
+  outside them is refused, and a link, form, script, redirect or new window that leaves is stopped before
+  the request is sent and said in the reply. `BROWSER_CMD_DENY` names commands the daemon refuses.
+- A page that writes `<browser-state>` or `</browser>` in any case or spacing no longer reads as a block of
+  ours.
+- In your own Chrome you get five minutes to click Allow and are asked once: the command says at once that
+  it is waiting, and a later one joins the wait.
+
 For a program that wraps the CLI.
 
 - `--json`, before or after the arguments, or `BROWSER_CMD_JSON=1`, prints one JSON object in place of the

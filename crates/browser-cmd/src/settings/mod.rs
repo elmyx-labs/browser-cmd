@@ -97,6 +97,9 @@ impl Default for Limits {
 #[derive(Clone, Debug)]
 pub struct Waits {
     pub launch: Duration,
+    /// How long a person gets to click Allow when their own Chrome asks whether
+    /// to let a connection in: they may be in another window, or away from the desk.
+    pub allow: Duration,
     /// One DevTools call.
     pub request: Duration,
     /// How long a site gets to start answering a navigation before loading is stopped.
@@ -123,6 +126,7 @@ impl Default for Waits {
         let seconds = Duration::from_secs_f64;
         Self {
             launch: seconds(20.0),
+            allow: seconds(300.0),
             request: seconds(20.0),
             navigate: seconds(10.0),
             settle: seconds(4.0),
@@ -155,6 +159,11 @@ pub struct Settings {
     /// Hosts, with their subdomains, the agent may act on; empty is everywhere.
     /// Elsewhere a page is read, not clicked, typed into or scripted.
     pub sites: Vec<String>,
+    /// The agent's tabs load no top-level document from a host outside `sites`
+    /// (`BROWSER_CMD_SITES_ONLY`); see `chrome/boundary.rs`.
+    pub sites_only: bool,
+    /// Commands the daemon refuses, by name (`BROWSER_CMD_DENY`).
+    pub deny: Vec<String>,
     /// Follow the agent: a headed browser brings the tab the session turns to
     /// forward, window and all, which takes the person's focus. Off, nothing
     /// is brought forward and the agent's windows stay behind the person's.
@@ -207,6 +216,8 @@ impl Settings {
             attach: None,
             mine: false,
             sites: Vec::new(),
+            sites_only: false,
+            deny: Vec::new(),
             follow: false,
             executable: None,
             headless: true,
@@ -255,6 +266,11 @@ impl Settings {
             return Err(Error::Config("BROWSER_CMD_PROXY_HOSTS needs BROWSER_CMD_PROXY".into()));
         }
         settings.sites = hosts("SITES")?;
+        settings.sites_only = flag("SITES_ONLY")?.unwrap_or(false);
+        if settings.sites_only && settings.sites.is_empty() {
+            return Err(Error::Config("BROWSER_CMD_SITES_ONLY needs BROWSER_CMD_SITES".into()));
+        }
+        settings.deny = listed(&var("DENY").unwrap_or_default());
         settings.follow = flag("FOLLOW")?.unwrap_or(false);
         if let Some(window) = var("WINDOW") {
             settings.window = window
@@ -302,14 +318,32 @@ impl Settings {
     pub fn allows(&self, host: &str) -> bool {
         self.sites.is_empty() || self.sites.iter().any(|site| crate::web::within(host, site))
     }
+
+    /// An address the agent asked a tab to open, unless its tabs are kept to
+    /// the sites allowed and it is outside them.
+    pub(crate) fn opens(&self, url: url::Url) -> Result<url::Url> {
+        let host = url.host_str().unwrap_or_default();
+        if self.sites_only && !self.allows(host) {
+            return Err(Error::Tool(format!(
+                "{host} is outside the sites allowed ({}), and BROWSER_CMD_SITES_ONLY keeps the agent's tabs \
+                 on them: nothing was opened",
+                self.sites.join(", ")
+            )));
+        }
+        Ok(url)
+    }
+}
+
+/// The entries of a comma-separated list, without the blanks around and between them.
+fn listed(list: &str) -> Vec<String> {
+    list.split(',').map(str::trim).filter(|entry| !entry.is_empty()).map(str::to_owned).collect()
 }
 
 /// A comma-separated list of host names, lowercased, without a leading dot.
 fn hosts(name: &str) -> Result<Vec<String>> {
-    let hosts: Vec<String> = var(name)
-        .unwrap_or_default()
-        .split(',')
-        .map(|host| host.trim().trim_start_matches('.').to_ascii_lowercase())
+    let hosts: Vec<String> = listed(&var(name).unwrap_or_default())
+        .iter()
+        .map(|host| host.trim_start_matches('.').to_ascii_lowercase())
         .filter(|host| !host.is_empty())
         .collect();
     if let Some(host) =
@@ -332,6 +366,16 @@ mod tests {
         settings.sites = vec!["example.test".into()];
         assert!(settings.allows("example.test") && settings.allows("mail.example.test"));
         assert!(!settings.allows("notexample.test") && !settings.allows("example.test.evil"));
+        let open = |settings: &Settings, url: &str| settings.opens(url::Url::parse(url).unwrap());
+        assert!(open(&settings, "https://elsewhere.test/").is_ok(), "read anywhere unless kept to the sites");
+        settings.sites_only = true;
+        assert!(open(&settings, "https://mail.example.test/inbox").is_ok());
+        let refused = open(&settings, "https://elsewhere.test/?q=1").unwrap_err().to_string();
+        assert!(
+            refused.contains("elsewhere.test is outside the sites allowed (example.test)")
+                && refused.contains("BROWSER_CMD_SITES_ONLY"),
+            "{refused}"
+        );
     }
 
     #[test]

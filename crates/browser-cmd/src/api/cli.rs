@@ -5,6 +5,7 @@ use crate::api::client::Daemon;
 use crate::api::command;
 use crate::api::report::Report;
 use crate::api::trace::trace;
+use crate::api::wire::{ALLOW, AWAITS_PERSON};
 use crate::text::fence::{STATE, unfenced};
 use crate::{Error, Result};
 use serde_json::Value;
@@ -77,6 +78,14 @@ pub async fn run(argv: &[String], report: &mut Report) -> Result<()> {
             report.fail("daemon-unreachable", error);
         }
     })?;
+    // Said at once, before the wait, of every command that opens the browser:
+    // the person may not be looking at Chrome.
+    if crate::api::http::mine()
+        && !matches!(command.name, "console" | "close")
+        && daemon.call(AWAITS_PERSON, Value::Null).await.is_ok_and(|asked| asked.ok)
+    {
+        eprintln!("browser-cmd: {ALLOW}");
+    }
     let mut reply = match daemon.ask(command.name, arguments, report.detailed()).await {
         Ok(reply) => reply,
         Err(error) => {

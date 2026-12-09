@@ -2,6 +2,7 @@
 //! wire and the events it volunteers, the tabs, and the route its traffic takes.
 //! Everything above this layer assumes a browser that is running and answering.
 
+pub(crate) mod boundary;
 pub(crate) mod cdp;
 pub(crate) mod discover;
 pub(crate) mod events;

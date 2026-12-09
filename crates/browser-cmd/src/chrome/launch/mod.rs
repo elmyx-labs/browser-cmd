@@ -34,13 +34,16 @@ pub(crate) async fn open(
     let dialogs = settings.dialogs;
     match &settings.attach {
         // A person's own Chrome lets a connection in only once they click Allow,
-        // and serves nothing but the path it noted.
+        // and serves nothing but the path it noted. It asks once for each
+        // connection, so this is one connection held open while they get to it,
+        // never one tried again.
         Some(endpoint) if settings.mine => {
-            let patience = Duration::from_secs(90);
-            let cdp = Cdp::connect(endpoint, patience, dialogs).await.map_err(|error| {
+            let allow = settings.waits.allow;
+            let cdp = Cdp::connect_within(endpoint, allow, request, dialogs).await.map_err(|error| {
                 Error::Tool(format!(
-                    "your Chrome did not let browser-cmd in ({error}): in it, turn on Remote Debugging at \
-                     chrome://inspect/#remote-debugging and click Allow when it asks"
+                    "your Chrome did not let browser-cmd in within {} s ({error}): in it, turn on Remote \
+                     Debugging at chrome://inspect/#remote-debugging and click Allow when it asks",
+                    allow.as_secs()
                 ))
             })?;
             Ok((cdp, None))

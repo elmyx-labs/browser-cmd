@@ -32,6 +32,7 @@ pub(crate) struct Events {
     logs: Logs,
     downloads: Downloads,
     pub(crate) traffic: crate::chrome::traffic::Traffic,
+    pub(crate) boundary: crate::chrome::boundary::Boundary,
     pub(crate) targets: targets::Targets,
     /// Sessions attached and not yet detached, recorded before the attaching caller wakes.
     pub(crate) attachments: HashSet<String>,
@@ -45,6 +46,9 @@ pub(crate) struct Events {
     blank: HashSet<String>,
     /// The tab told it has the focus, and the session that told it.
     pub(crate) focused: Option<(String, String)>,
+    /// The browser is attaching this connection to the targets it already has,
+    /// none of them held: they are told from the sessions it asks for itself.
+    pub(crate) joining: bool,
     /// The tempo a dialog is read at before it is answered: a person's at 1, none at 0.
     pub(crate) pace: f64,
 }
@@ -64,6 +68,9 @@ impl Events {
                 self.traffic.event(session, method, params);
             }
             None => self.targets.event(method, params),
+        }
+        if method == "Target.targetInfoChanged" {
+            self.boundary.loaded(&params["targetInfo"]);
         }
         if method == "Target.targetDestroyed"
             && let Some(target) = params["targetId"].as_str()
@@ -96,6 +103,7 @@ impl Events {
         self.logs.detach(session);
         self.downloads.detach(session);
         self.traffic.detach(session);
+        self.boundary.detach(session);
     }
 
     /// Whether this tab's page asked for a file since it was last asked about
@@ -123,9 +131,16 @@ impl Events {
     /// in a process of its own would each name the browser headless. So each
     /// is given the same identity before its first script runs, a document is
     /// told to hold what it starts the same way, and then it is let go. What
-    /// carries no identity is let go and left.
-    fn disguised(&self, params: &Value) -> Vec<Reply> {
+    /// carries no identity is let go and left. A window opened by a tab held
+    /// to the sites allowed is held to them before its first request.
+    fn held(&mut self, params: &Value) -> Vec<Reply> {
         let Some(session) = params["sessionId"].as_str() else { return Vec::new() };
+        let waiting = params["waitingForDebugger"] == true;
+        // With no identity to give, a session not held at its start is one this
+        // connection asked for, unless the browser is still joining it to what it had.
+        if self.disguise.is_none() && !waiting && !self.joining {
+            return Vec::new();
+        }
         let command = |method: &str, params: Value| Reply::now(Some(session), method, params);
         let kind = params["targetInfo"]["type"].as_str().unwrap_or_default();
         let document = matches!(kind, "page" | "iframe");
@@ -139,13 +154,17 @@ impl Events {
         if let (Some(method), Some(identity)) = (overriding, &self.disguise) {
             commands.push(command(method, identity.clone()));
         }
-        if document {
+        if document && self.disguise.is_some() {
             commands.push(command("Target.setAutoAttach", hold_targets()));
+        }
+        if waiting && self.boundary.opened(session, &params["targetInfo"]) {
+            let holding = crate::chrome::boundary::holding();
+            commands.extend(holding.into_iter().map(|(method, params)| command(method, params)));
         }
         // The override lives as long as the session that set it; a session
         // that set none is not kept.
         let kept = !commands.is_empty();
-        if params["waitingForDebugger"] == true {
+        if waiting {
             commands.push(command("Runtime.runIfWaitingForDebugger", json!({})));
         }
         if !kept {
@@ -186,7 +205,23 @@ impl Events {
                 });
                 return vec![Reply::now(Some(session), "Fetch.fulfillRequest", empty)];
             }
-            "Target.attachedToTarget" if self.disguise.is_some() => return self.disguised(params),
+            "Target.attachedToTarget" if self.disguise.is_some() || !self.boundary.sites.is_empty() => {
+                return self.held(params);
+            }
+            // A paused request holds its tab until it is answered.
+            "Fetch.requestPaused" => {
+                let Some((method, answer, stopped)) = self.boundary.paused(session, params) else {
+                    return Vec::new();
+                };
+                let mut replies = vec![Reply::now(Some(session), method, answer)];
+                if let Some(stopped) = stopped {
+                    // By target, for whichever session of the agent's holds the tab that asked.
+                    self.notes.hold(&stopped.asked, vec![Note::Outside { host: stopped.host }]);
+                    let closed = stopped.window.map(|window| json!({ "targetId": window }));
+                    replies.extend(closed.map(|window| Reply::now(None, "Target.closeTarget", window)));
+                }
+                return replies;
+            }
             // A window a page opens takes the focus from it, as the browser
             // does it: at once, not when the session comes to follow it there.
             "Target.targetCreated" if params["targetInfo"]["type"] == "page" => {
@@ -569,6 +604,63 @@ mod tests {
             );
         }
         assert_eq!(sent("worker", true), ["Runtime.runIfWaitingForDebugger", "Target.detachFromTarget"]);
+    }
+
+    /// With no identity to give, only the window a held tab opened is kept, and held.
+    #[test]
+    fn a_window_a_tab_kept_to_the_sites_allowed_opens_is_kept_to_them_from_its_start() {
+        let mut events = Events::default();
+        events.boundary.sites = vec!["shop.test".into()];
+        events.boundary.holds("tab", "T");
+        let attached = |session: &str, opener: &str, waiting: bool| {
+            let info = json!({"type":"page","targetId":"P","openerId":opener});
+            json!({"method":"Target.attachedToTarget","params":{"sessionId":session,"targetInfo":info,"waitingForDebugger":waiting}})
+        };
+        events.joining = true;
+        let met = events.apply(&attached("theirs", "T", false), Dialogs::Accept);
+        assert_eq!(met[0].method, "Target.detachFromTarget", "a page it already had is let go untouched");
+        events.joining = false;
+        assert!(
+            events.apply(&attached("asked", "T", false), Dialogs::Accept).is_empty(),
+            "one asked for stays"
+        );
+        let mut sent = |session: &str, opener: &str| -> Vec<String> {
+            let commands = events.apply(&attached(session, opener, true), Dialogs::Accept);
+            commands.into_iter().map(|command| command.method).collect()
+        };
+        assert_eq!(
+            sent("theirs", "somebody"),
+            ["Runtime.runIfWaitingForDebugger", "Target.detachFromTarget"]
+        );
+        assert_eq!(
+            sent("popup", "T"),
+            [
+                "Network.enable",
+                "Network.setBypassServiceWorker",
+                "Fetch.enable",
+                "Runtime.runIfWaitingForDebugger"
+            ]
+        );
+        let paused = |url: &str| json!({"sessionId":"popup","method":"Fetch.requestPaused","params":{"requestId":"r","frameId":"P","resourceType":"Document","request":{"url":url}}});
+        let mut answered = |url: &str| -> Vec<String> {
+            events.apply(&paused(url), Dialogs::Accept).into_iter().map(|command| command.method).collect()
+        };
+        assert_eq!(answered("https://evil.test/?stolen"), ["Fetch.failRequest", "Target.closeTarget"]);
+        assert_eq!(answered("https://shop.test/"), ["Fetch.continueRequest"]);
+        let loaded = json!({"method":"Target.targetInfoChanged","params":{"targetInfo":{"targetId":"P","type":"page","url":"https://shop.test/"}}});
+        events.apply(&loaded, Dialogs::Accept);
+        let mut answered = |url: &str| -> Vec<String> {
+            events.apply(&paused(url), Dialogs::Accept).into_iter().map(|command| command.method).collect()
+        };
+        assert_eq!(
+            answered("https://evil.test/?stolen"),
+            ["Fetch.failRequest"],
+            "a window with a page stays"
+        );
+        assert_eq!(events.take_notes("tab", "T"), [Note::Outside { host: "evil.test".into() }]);
+        assert_eq!(events.take_notes("later", "P"), [Note::Outside { host: "evil.test".into() }]);
+        let unasked = json!({"sessionId":"theirs","method":"Fetch.requestPaused","params":{"requestId":"r"}});
+        assert!(events.apply(&unasked, Dialogs::Accept).is_empty(), "another tool's pause is its to answer");
     }
 
     #[test]

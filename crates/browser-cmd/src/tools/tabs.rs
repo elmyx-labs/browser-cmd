@@ -104,6 +104,7 @@ pub(crate) async fn tab(session: &mut Session, args: Value) -> Result<String> {
         "restore" => crate::tabs::recover::bring_back(session, args.id.as_deref()).await,
         "new" => {
             let url = args.url.as_deref().map(web_url).transpose()?;
+            let url = url.map(|url| session.settings().opens(url)).transpose()?;
             let tab = crate::tabs::open(session).await?;
             if let Some(url) = url {
                 go(session, &tab, url.as_str()).await?;

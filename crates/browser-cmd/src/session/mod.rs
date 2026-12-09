@@ -142,6 +142,11 @@ impl Session {
         let outside = self.outside_sites(name).await;
         let refused = outside.is_some();
         let mut result = match outside {
+            _ if name == "cdp" && self.settings().sites_only => Err(Error::Tool(
+                "cdp is refused while BROWSER_CMD_SITES_ONLY keeps the agent's tabs on the sites allowed: a raw \
+                 DevTools method could lift that"
+                    .into(),
+            )),
             Some(host) => Err(Error::Tool(format!(
                 "acting on {host} is outside the sites allowed ({}); the page can be read, not acted on",
                 self.host.settings().sites.join(", ")
@@ -171,7 +176,7 @@ impl Session {
         };
         let mut output = match &result {
             Ok(output) => output.clone(),
-            Err(error) => format!("Error: {error}"),
+            Err(error) => crate::text::fence::inert(&format!("Error: {error}")),
         };
         if matches!(result, Err(Error::Unacknowledged(_)))
             && let Some((notes, next)) = crate::tabs::close::replace_hung(self).await

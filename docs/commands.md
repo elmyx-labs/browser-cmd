@@ -115,6 +115,7 @@ which stderr names as `kind=`; the others are a kind told apart further.
 | `no-browser` | No stable Google Chrome was found to launch. | No. |
 | `busy` | Not started: an earlier command in the same session was still running when the deadline came. | Not by this command; look at the page before going on. |
 | `session-limit` | Not started: the daemon holds as many sessions as it allows; `close` one. | No. |
+| `command-refused` | Not started: `BROWSER_CMD_DENY` names this command on the daemon. | No. |
 | `site-not-allowed` | The command acts on a page outside `BROWSER_CMD_SITES`. | No. |
 | `element-not-found` | The ref or name does not address one element of the current page: unknown, from a page that is gone, re-rendered, or shared by several elements. `elements` has the refs to choose from. | No. |
 | `unacknowledged` | The outcome is unknown: the browser was told and never answered, or the command was still running at the daemon's deadline and goes on in the background. | Possibly: look at the page before repeating it. |

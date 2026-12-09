@@ -116,6 +116,7 @@ mod diagnostics;
 mod downloads;
 mod evidence;
 mod extract;
+mod fences;
 mod kept;
 mod keyboard;
 mod lifecycle;
