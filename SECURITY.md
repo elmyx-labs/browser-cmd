@@ -44,6 +44,14 @@ public issues. Include the version (`browser-cmd --version`), the platform and t
   text shows the transformed text.
 - **`upload`** only hands a page files inside the workspace; absolute paths and `..` that leave it are
   refused after resolving links.
+- **`state save FILE`** writes the browser's cookies, and the localStorage of the pages the session's
+  tabs are on, to a file inside the workspace (the same rule as `upload`), created readable by its owner
+  only. **The file is the sign-in**: whoever reads it is signed in wherever it was saved from, until those
+  sessions end. Its output counts cookies and origins and names their hosts, never a value. With
+  `BROWSER_CMD_SITES` set, `state save` and `state load` touch only those hosts, and a `site=HOST` outside
+  them is refused. `state load FILE` sets the file's cookies in the browser and writes each origin's
+  localStorage from a tab of its own whose requests the browser answers itself, so no site is contacted;
+  load only a file you trust, since it replaces the cookies those sites had.
 - **Downloads** are saved under `<workspace>/media/browser/downloads/`.
 - **Chrome's DevTools port.** A launched Chrome listens for DevTools on a random loopback port, recorded in
   `DevToolsActivePort` in the profile (owner-only on Unix). Local processes that find it can control that
@@ -56,6 +64,9 @@ are signed in to, your cookies, your saved state. `tab use` lets it borrow tabs 
 when you mean to give the agent that access, name the sites it may act on in `BROWSER_CMD_SITES` (elsewhere
 it can read a page but not click, type or run scripts), and close the debugging port (or turn Remote
 Debugging off in `chrome://inspect`) when you are done. Setup: [docs/your-chrome.md](docs/your-chrome.md).
+
+From your own Chrome `state save` never writes every sign-in you have: it writes only the hosts named by
+`site=HOST`, else those in `BROWSER_CMD_SITES`, and is refused when neither names any.
 
 ## Pages are untrusted
 
@@ -75,6 +86,8 @@ find it can use the upstream. Requests do not fall back to a direct connection w
 - The profile directory holds cookies, sign-ins, history and cache.
 - `<workspace>/.browser-cmd/` holds tab records and long page text; `<workspace>/media/browser/` holds
   screenshots, saved documents and downloads.
+- A file written by `state save` holds live session cookies and tokens, wherever in the workspace it was
+  put.
 - `.browser-cmd/traces/` in the working directory gets one file per failed command, readable by its owner
   only, with the command line and the page's console log; the last 50 are kept. The text a `type` typed
   is left out, since it may be a password (`env=NAME` and `file=PATH` are kept: they name where it came

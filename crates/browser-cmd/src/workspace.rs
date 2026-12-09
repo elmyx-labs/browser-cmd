@@ -56,6 +56,39 @@ fn keep_newest(directory: &Path, prefix: &str, kept: usize) {
     }
 }
 
+/// A file a command names from the workspace, there or yet to be written,
+/// which stays inside it once links are resolved: a page whose text the model
+/// reads must not pick where on the machine a file is read or written.
+pub(crate) fn file(workspace: &Path, path: &str) -> Result<PathBuf> {
+    let refuse = |what: String| Error::Tool(format!("cannot use {path}: {what}"));
+    let full = workspace.join(path);
+    let name = full.file_name().ok_or_else(|| refuse("it names no file".into()))?;
+    let parent =
+        full.parent().unwrap_or(workspace).canonicalize().map_err(|error| refuse(error.to_string()))?;
+    let full = parent.join(name);
+    let full = full.canonicalize().unwrap_or(full);
+    let root = workspace.canonicalize().map_err(|error| refuse(error.to_string()))?;
+    if !full.starts_with(&root) {
+        return Err(refuse("the file must be inside the workspace".into()));
+    }
+    Ok(full)
+}
+
+/// Write a file whole that only its owner can read, in place of what is
+/// there: made anew, so a link left at its name is replaced, not followed.
+pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(path)?, bytes)?;
+    Ok(())
+}
+
 /// The workspace a directory is in: `BROWSER_CMD_WORKSPACE` when set, else
 /// the git work tree around it, else the directory itself.
 pub(crate) fn root(dir: &Path) -> PathBuf {
@@ -113,6 +146,36 @@ mod tests {
         assert_eq!(std::fs::read(first).unwrap(), b"one", "an existing file is never overwritten");
         save_new(temp.path(), 0, 3, name, b"three").unwrap();
         assert!(save_new(temp.path(), 0, 3, name, b"four").is_err());
+    }
+
+    #[test]
+    fn a_named_file_stays_inside_the_workspace_and_is_saved_for_its_owner_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("work");
+        std::fs::create_dir_all(workspace.join("sub")).unwrap();
+        std::fs::write(temp.path().join("outside.json"), b"theirs").unwrap();
+
+        let path = file(&workspace, "sub/state.json").unwrap();
+        assert!(path.ends_with("work/sub/state.json"), "a file yet to be written is named: {path:?}");
+        let outside = temp.path().join("outside.json");
+        for escaping in [outside.to_str().unwrap(), "../outside.json", "sub/../../outside.json", "sub/.."] {
+            assert!(file(&workspace, escaping).is_err(), "{escaping}");
+        }
+        assert!(file(&workspace, "missing/state.json").is_err());
+
+        save_private(&path, b"one").unwrap();
+        save_private(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            let link = workspace.join("link.json");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(file(&workspace, "link.json").is_err(), "a link out of the workspace is not followed");
+            save_private(&link, b"mine").unwrap();
+            assert_eq!(std::fs::read(&outside).unwrap(), b"theirs");
+        }
     }
 
     #[test]

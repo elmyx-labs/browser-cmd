@@ -234,6 +234,14 @@ browser-cmd upload ref=@ref path=PATH
 
 Attach a file from the workspace to a file input, by the ref of the input or of the button that opens its file chooser.
 
+### state
+
+```
+browser-cmd state save|load FILE [site=HOST…]
+```
+
+Save the browser's sign-ins to a file in the workspace, or load them from one. save writes the browser's cookies and the localStorage of the pages this session's tabs are on, as Playwright's storageState JSON, readable by its owner only; load sets those cookies and puts each origin's localStorage in place before a tab next loads it. So a sign-in made once in a window, or in your own Chrome, is there headless, on another machine or profile. site=HOST, which may be repeated, holds either to those hosts and their subdomains — name the domain the cookies are set on — and saving from a person's own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and names their hosts, never a value; the file is the sign-in itself.
+
 ### eval
 
 ```

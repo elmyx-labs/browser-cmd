@@ -31,6 +31,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "Page.javascriptDialogOpening",
             "Page.fileChooserOpened",
             "Page.handleJavaScriptDialog",
+            "Fetch.requestPaused",
+            "Fetch.fulfillRequest",
             "Network.requestWillBeSent",
             "Network.responseReceived",
             "Network.loadingFinished",
@@ -78,6 +80,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("page/snapshot/capture.rs", &["Accessibility.getFullAXTree"]),
+    ("page/storage.rs", &["Fetch.enable"]),
     ("page/canvas.rs", &["Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate"]),
     (
         "browser/prepare.rs",

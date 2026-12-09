@@ -11,6 +11,7 @@ pub(crate) mod ledger;
 pub(crate) mod recover;
 pub(crate) mod registry;
 pub(crate) mod status;
+pub(crate) mod storage_state;
 pub(crate) mod store;
 
 use std::collections::HashSet;
