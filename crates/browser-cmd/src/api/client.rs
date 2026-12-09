@@ -14,6 +14,8 @@ use crate::{Error, Result};
 pub(crate) struct Daemon {
     address: String,
     session: String,
+    /// `BROWSER_CMD_ISOLATED`: the session's tabs share no cookies with the profile or another session.
+    isolated: bool,
     limits: Limits,
     token: Option<String>,
 }
@@ -117,7 +119,14 @@ pub(crate) fn may_start_browser() -> Result<()> {
 
 impl Daemon {
     pub(crate) fn attach(address: String) -> Result<Self> {
-        Ok(Self { address, session: session_id(), limits: Limits::from_env()?, token: http::token()? })
+        let isolated = crate::env::flag("ISOLATED")?.unwrap_or(false);
+        Ok(Self {
+            address,
+            session: session_id(),
+            isolated,
+            limits: Limits::from_env()?,
+            token: http::token()?,
+        })
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -202,7 +211,8 @@ impl Daemon {
 
     /// `call`, the answer carrying the page as data when it is `detailed`.
     pub(crate) async fn ask(&self, command: &str, args: Value, detailed: bool) -> Result<Outcome> {
-        let request = serde_json::to_string(&Request { command: command.to_owned(), args, detailed })?;
+        let request = Request { command: command.to_owned(), args, detailed, isolated: self.isolated };
+        let request = serde_json::to_string(&request)?;
         tokio::time::timeout(self.limits.rpc, self.exchange(request)).await.map_err(|_| {
             Error::Timeout("daemon request; the operation may still be running, verify before retrying")
         })?

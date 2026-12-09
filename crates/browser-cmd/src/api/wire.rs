@@ -19,4 +19,8 @@ pub(crate) struct Request {
     /// Whether the answer is to carry the page as data beside its text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) detailed: bool,
+    /// Whether the caller's session is to keep its tabs in a browser context
+    /// of its own (`BROWSER_CMD_ISOLATED`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) isolated: bool,
 }

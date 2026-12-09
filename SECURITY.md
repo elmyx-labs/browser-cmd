@@ -30,7 +30,15 @@ public issues. Include the version (`browser-cmd --version`), the platform and t
 
 - **The browser profile.** Everything happens in one Chrome profile, by default
   `~/.browser-cmd/browser/default`. Sign-ins and cookies made there are available to every later command
-  and session on that daemon.
+  and session on that daemon: one agent that signs out, switches accounts or trips a site's rate limit
+  does so for all of them. `BROWSER_CMD_ISOLATED=1` (`isolated = true`) gives a session a browser
+  context of its own instead: the cookies, localStorage and cache of its tabs are not the profile's
+  and not another session's, are never written to the profile directory, and end when the session is
+  closed, let go for idleness, or the browser exits (a kept tab keeps its context until it is closed).
+  It separates sessions' site data, not agents from each other: any caller of the daemon can name any
+  session, with or without the setting, and `cdp`, a borrowed tab (`tab use` leaves it in the context
+  it was opened in) and a file written by `state save` reach across. It is the client's setting, so
+  the agent itself can leave it off; a session opened one way refuses commands that ask the other.
 - **`eval`** runs JavaScript in the page, in an isolated world that shares the page's DOM. It can read
   anything the page shows and make requests with the page's cookies.
 - **`cdp`** sends any Chrome DevTools Protocol method through the tab's DevTools session. Treat it as full

@@ -117,6 +117,7 @@ mod downloads;
 mod evidence;
 mod extract;
 mod fences;
+mod isolation;
 mod kept;
 mod keyboard;
 mod lifecycle;

@@ -15,7 +15,8 @@ use crate::{Error, Result};
 /// After a daemon restart, before this session's first command: its tabs
 /// still open taken back under their handles, owned or borrowed as they were,
 /// with its own context and the tab it was on; a kept tab no longer open is
-/// gone until `tab restore`, said once.
+/// gone until `tab restore`, and an isolated session's context gone with its
+/// cookies, each said once.
 pub(crate) async fn resume(holder: &mut impl Holder) -> Result<Option<String>> {
     let Some(earlier) = holder.book().earlier.clone() else { return Ok(None) };
     let host = holder.host();
@@ -28,6 +29,7 @@ pub(crate) async fn resume(holder: &mut impl Holder) -> Result<Option<String>> {
     }
     let context = if earlier.context.is_some() { owned.remove(0) } else { None };
     let book = holder.book();
+    let ended = book.isolated && earlier.context.is_some() && context.is_none();
     let (ledger, name) = (book.ledger.clone(), book.name.clone());
     let taken = |target: &String| {
         open.contains(target)
@@ -36,7 +38,7 @@ pub(crate) async fn resume(holder: &mut impl Holder) -> Result<Option<String>> {
     let live: HashSet<String> =
         book.registry.entries.iter().map(|entry| &entry.target).filter(|t| taken(t)).cloned().collect();
     (book.context, book.retired) = (context, owned.into_iter().flatten().collect());
-    book.registry.resume(&live, book.context.is_some());
+    book.registry.resume(&live, book.context.is_some() || book.isolated);
     for entry in book.registry.entries.iter().filter(|entry| live.contains(&entry.target)) {
         let hold = if entry.borrowed { Hold::Borrowed(name.clone()) } else { Hold::Owned(name.clone()) };
         ledger.borrow_mut().hold(&entry.target, hold);
@@ -54,14 +56,25 @@ pub(crate) async fn resume(holder: &mut impl Holder) -> Result<Option<String>> {
         .filter(|entry| entry.gone())
         .map(|entry| entry.name())
         .collect();
-    Ok(match gone.len() {
-        0 => None,
-        1 => Some(format!("Kept tab {} did not outlast an earlier run; `tab restore` reopens it.", gone[0])),
-        _ => Some(format!(
+    let mut said = Vec::new();
+    if ended {
+        said.push(
+            "This session's own browser context is gone, with the browser or after the session sat idle: \
+             its cookies, sign-ins and tabs went with it, and it starts with none. `state load` signs it \
+             in again."
+                .to_owned(),
+        );
+    }
+    match gone.len() {
+        0 => {}
+        1 => said
+            .push(format!("Kept tab {} did not outlast an earlier run; `tab restore` reopens it.", gone[0])),
+        _ => said.push(format!(
             "Kept tabs {} did not outlast an earlier run; `tab restore` reopens them.",
             gone.join(", ")
         )),
-    })
+    }
+    Ok(Some(said.join("\n")).filter(|said| !said.is_empty()))
 }
 
 /// Reopen, each at the address it was kept at, the kept tabs whose page is
@@ -123,9 +136,10 @@ async fn reopen(
     let book = holder.book();
     let active = book.active.as_ref().map(|tab| tab.target.clone());
     let survives = active.as_ref().is_some_and(|target| open.contains(target));
-    // A context lost with the browser is replaced here, and said; the tabs that lived in it went with it.
+    // A context lost with the browser is replaced here, and said; the tabs that lived in it went
+    // with it, but for an isolated session's: the new context is as much its own.
     let (said, context) = match book.reconcile(shared).await {
-        Err(Error::Tool(why)) => (format!("{why}.\n"), false),
+        Err(Error::Tool(why)) => (format!("{why}.\n"), book.isolated),
         result => result.map(|()| (String::new(), book.context.is_some()))?,
     };
     let gone = book.registry.reopenable(open, context);

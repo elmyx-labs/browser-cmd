@@ -30,15 +30,18 @@ pub(crate) struct Saved {
 
 /// Where a session's tabs on a browser are kept — the profile it launches, or
 /// the endpoint it attaches to — under the session's name made readable and a
-/// digest of both, so no two keys share a file.
-pub(crate) fn path(settings: &Settings, session: &str) -> PathBuf {
+/// digest of both, so no two keys share a file. An isolated session has a
+/// file apart from the one a session of that name sharing the profile has:
+/// neither takes back the other's tabs.
+pub(crate) fn path(settings: &Settings, session: &str, isolated: bool) -> PathBuf {
     let browser = settings.attach.clone().unwrap_or_else(|| settings.profile.display().to_string());
     let readable: String = session
         .chars()
         .take(40)
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
         .collect();
-    let digest = crate::workspace::digest(&format!("{browser}\0{session}"));
+    let apart = if isolated { "\0isolated" } else { "" };
+    let digest = crate::workspace::digest(&format!("{browser}\0{session}{apart}"));
     settings.workspace.join(".browser-cmd").join(format!("tabs-{readable}-{digest:016x}.json"))
 }
 
@@ -176,12 +179,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut settings = Settings::new(temp.path(), temp.path());
         let name = |settings: &Settings, session: &str| {
-            path(settings, session).file_name().unwrap().to_string_lossy().into_owned()
+            path(settings, session, false).file_name().unwrap().to_string_lossy().into_owned()
         };
         let plain = name(&settings, "a.b");
         assert!(plain.starts_with("tabs-a_b-") && plain.ends_with(".json"), "{plain}");
         assert_ne!(plain, name(&settings, "a_b"), "names that read alike are kept apart");
         assert_eq!(plain, name(&settings, "a.b"));
+        let isolated = path(&settings, "a.b", true).file_name().unwrap().to_string_lossy().into_owned();
+        assert_ne!(plain, isolated, "an isolated session's tabs are not the shared one's to take back");
         settings.profile = temp.path().join("other");
         assert_ne!(plain, name(&settings, "a.b"), "another profile is another browser");
         settings.attach = Some("http://127.0.0.1:9222".into());

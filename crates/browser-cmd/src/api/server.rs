@@ -240,7 +240,7 @@ async fn dispatch(
     };
     // A request that waited behind the `close` ending its session opens a new one under the name.
     let finished = loop {
-        let Some(session) = open(state, &id) else {
+        let Some(session) = open(state, &id, asked.isolated) else {
             return not_started(
                 "session-limit",
                 format!(
@@ -254,9 +254,9 @@ async fn dispatch(
         // mid-key/gesture would not undo the browser-side effect.
         let (begun, began) = tokio::sync::oneshot::channel();
         let (done, finished) = tokio::sync::oneshot::channel();
-        let worker = (state.clone(), id.clone(), asked.args.clone(), asked.detailed);
+        let worker = (state.clone(), id.clone(), asked.args.clone(), asked.detailed, asked.isolated);
         tokio::task::spawn_local(async move {
-            let (state, id, args, detailed) = worker;
+            let (state, id, args, detailed, isolated) = worker;
             // A queued request that expires has not started its operation.
             let Ok(mut handler) = tokio::time::timeout_at(request_deadline, session.lock()).await else {
                 return;
@@ -266,9 +266,14 @@ async fn dispatch(
             // command never starts after it was refused.
             if begun.send(current).is_ok() && current {
                 let acting = command.acts(&args);
-                let outcome = handler
-                    .perform(command.name, command.changing, acting, command.run, args, detailed)
-                    .await;
+                let outcome = match handler.book.isolated == isolated || command.name == "close" {
+                    true => {
+                        handler
+                            .perform(command.name, command.changing, acting, command.run, args, detailed)
+                            .await
+                    }
+                    false => mismatch(&id, isolated),
+                };
                 if handler.ended {
                     state.sessions.borrow_mut().remove(&id);
                 }
@@ -308,14 +313,41 @@ async fn dispatch(
     answer(&state.limits, Some(&id), &outcome)
 }
 
-/// The session a name holds, opened on its first request; none when every
-/// slot is taken. A session idle past its time, and not waited on, is let go
-/// with what it held.
-fn open(state: &Rc<ServerState>, id: &str) -> Option<Rc<tokio::sync::Mutex<Session>>> {
+/// What a command is answered when it asks for cookies of the session's own
+/// (`BROWSER_CMD_ISOLATED`) in a session that shares the profile's, or the
+/// other way round: a session is one or the other from its first command, and
+/// its tabs are not moved between the two.
+fn mismatch(id: &str, isolated: bool) -> Outcome {
+    let (has, asks) = match isolated {
+        true => ("shared the browser profile's cookies", "asks for cookies of its own"),
+        false => ("kept cookies of its own", "does not ask for that"),
+    };
+    let failed = Outcome::failed(
+        format!(
+            "Error: not started, so nothing was done: session {id} has {has} since its first command, and \
+             this command {asks} (BROWSER_CMD_ISOLATED). Its tabs are not moved between the two: `close` \
+             the session and run the command again, or use another BROWSER_CMD_SESSION"
+        ),
+        "tool",
+    );
+    Outcome { code: Some("session-mismatch".into()), ..failed }
+}
+
+/// The session a name holds, opened on its first request, `isolated` when
+/// that asks for it; none when every slot is taken. A session idle past its
+/// time, and not waited on, is let go with what it held, an isolated one's
+/// browser contexts too.
+fn open(state: &Rc<ServerState>, id: &str, isolated: bool) -> Option<Rc<tokio::sync::Mutex<Session>>> {
     let mut sessions = state.sessions.borrow_mut();
     sessions.retain(|_, session| {
         Rc::strong_count(session) > 1
-            || session.try_lock().is_ok_and(|session| session.used.elapsed() < state.limits.idle)
+            || session.try_lock().is_ok_and(|session| {
+                let idle = session.used.elapsed() >= state.limits.idle;
+                if idle {
+                    session.book.abandon_contexts();
+                }
+                !idle
+            })
     });
     if let Some(session) = sessions.get(id) {
         return Some(session.clone());
@@ -323,7 +355,7 @@ fn open(state: &Rc<ServerState>, id: &str) -> Option<Rc<tokio::sync::Mutex<Sessi
     if sessions.len() >= state.limits.sessions {
         return None;
     }
-    let session = Rc::new(tokio::sync::Mutex::new(state.host.named_session(id)));
+    let session = Rc::new(tokio::sync::Mutex::new(state.host.named_session(id, isolated)));
     sessions.insert(id.into(), session.clone());
     Some(session)
 }
@@ -746,6 +778,79 @@ mod http_tests {
                     "let go with its tabs: {listed}"
                 );
                 assert!(!state.sessions.borrow().contains_key("two"));
+                state.host.shutdown().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_session_is_isolated_or_not_from_its_first_command_and_only_close_crosses() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut state, _temp) = state();
+                Rc::get_mut(&mut state).unwrap().limits.sessions = 2;
+                let ask = async |session: &str, name: &str, isolated: bool| {
+                    let body = serde_json::json!({ "command": name, "args": {}, "isolated": isolated });
+                    exchange(state.clone(), &command(session, &body.to_string())).await
+                };
+                for (session, isolated, has) in [
+                    ("own", true, "has kept cookies of its own"),
+                    ("shared", false, "has shared the browser"),
+                ] {
+                    let first = ask(session, "console", isolated).await;
+                    assert!(first.contains(r#""ok":true"#), "{first}");
+                    let other = ask(session, "console", !isolated).await;
+                    assert!(
+                        other.contains(r#""code":"session-mismatch""#)
+                            && other.contains(&format!("session {session} {has}"))
+                            && other.contains("BROWSER_CMD_ISOLATED")
+                            && other.contains("or use another BROWSER_CMD_SESSION"),
+                        "{other}"
+                    );
+                    let closed = ask(session, "close", !isolated).await;
+                    assert!(closed.contains("The session ended"), "{closed}");
+                    let anew = ask(session, "console", !isolated).await;
+                    assert!(anew.contains(r#""ok":true"#), "{anew}");
+                    let now = state.sessions.borrow()[session].try_lock().unwrap().book.isolated;
+                    assert_eq!(now, !isolated);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires installed Chrome; run with --include-ignored"]
+    async fn an_isolated_session_let_go_for_idleness_takes_its_context_and_tabs_with_it() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut state, _temp) = state();
+                let limits = &mut Rc::get_mut(&mut state).unwrap().limits;
+                let (minute, idle) = (std::time::Duration::from_secs(60), std::time::Duration::from_secs(2));
+                (limits.rpc, limits.io, limits.idle, limits.sessions) = (minute, minute, idle, 4);
+                let tab = |action: &str, isolated: bool| {
+                    serde_json::json!({ "command": "tab", "args": { "action": action }, "isolated": isolated })
+                };
+                for session in ["own", "keeper"] {
+                    assert!(said(&state, session, tab("new", true)).await.contains("Opened tab t1"));
+                }
+                assert!(said(&state, "keeper", tab("keep", true)).await.contains("Kept t1"));
+                let target = |name: &str| {
+                    let sessions = state.sessions.borrow();
+                    sessions[name].try_lock().unwrap().book.active.as_ref().unwrap().target.clone()
+                };
+                let (own, kept) = (target("own"), target("keeper"));
+                let shared = state.host.shared().await.unwrap();
+                assert_eq!(shared.cdp.contexts().await.unwrap().0.len(), 2);
+                tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                let listed = said(&state, "other", tab("list", false)).await;
+                assert!(state.sessions.borrow().keys().eq(["other"]), "{listed}");
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                while shared.cdp.contexts().await.unwrap().0.len() > 1 {
+                    assert!(tokio::time::Instant::now() < deadline, "the idle session's context stayed");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                assert!(!shared.cdp.target_exists(&own).await.unwrap());
+                assert!(shared.cdp.target_exists(&kept).await.unwrap(), "a kept tab went with its session");
                 state.host.shutdown().await;
             })
             .await;

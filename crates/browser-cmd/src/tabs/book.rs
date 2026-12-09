@@ -27,7 +27,11 @@ pub(crate) struct Book {
     /// Every tab this session opened or adopted, by handle.
     pub(crate) registry: Registry,
     store: Option<Store>,
-    /// A browser context of this session's own, after `retry-clean`.
+    /// The session keeps cookies of its own (`BROWSER_CMD_ISOLATED`): every
+    /// tab it opens lives in a browser context of its own, from the first.
+    pub(crate) isolated: bool,
+    /// A browser context of this session's own: an isolated session's, or the
+    /// one `retry-clean` left.
     pub(crate) context: Option<BrowserContext>,
     /// Contexts of its own an earlier clean retry left, while tabs of this session live there.
     pub(crate) retired: Vec<BrowserContext>,
