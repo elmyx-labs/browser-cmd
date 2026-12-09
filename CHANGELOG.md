@@ -11,15 +11,13 @@ Getting browser-cmd, and giving it to an agent.
   Code, Codex, Hermes and Goose, an extension for Gemini CLI and a package for Pi.
 - The installers also give the skill to Gemini CLI, opencode, Goose and Hermes when they are installed.
 
-What a person signed in to, and what they do not want typed where it can be read.
+What a person signed in to.
 
 - `state save FILE` writes the browser's cookies and the localStorage of the session's open tabs to a file
   in the workspace, in Playwright's storageState format and readable by its owner only; `state load FILE`
   puts them back, so a sign-in made once in a window or in your own Chrome is there headless, on another
   machine or profile. `site=HOST` holds either to named hosts, and from your own Chrome only named hosts, or
   those in `BROWSER_CMD_SITES`, are ever written.
-- `type @ref env=NAME` and `type @ref file=PATH` type a password from the caller's environment or a file:
-  it is never a command argument, and no answer, trace or log shows it.
 
 Where the agent may go, and what it may run.
 

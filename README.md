@@ -113,8 +113,7 @@ cargo install --locked --git https://github.com/elmyx-labs/browser-cmd browser-c
 - **The page after every action.** An action prints the full tree on a new page and only what changed on a
   page already shown, so the agent needs no separate snapshot call between steps.
 - **Signed in once, used anywhere.** `state save` writes a sign-in to a file and `state load` brings it to
-  a headless browser on a server or in CI. `type @ref env=NAME` types a password that is never a command
-  argument and never shown in an answer, a trace or a log.
+  a headless browser on a server or in CI.
 - **Kept to the sites you name.** `sites` limits where the agent may act, `sites_only` where its tabs may
   go at all, and `deny` which commands the daemon runs. [Security](SECURITY.md) says what each covers.
 - **Several agents at once.** Each workspace gets its own session and tabs on one warm daemon, with no

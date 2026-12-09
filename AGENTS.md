@@ -56,6 +56,22 @@ BROWSER_CMD_HEADLESS=1 cargo test --workspace --locked -- --include-ignored --sk
   needs to know.
 - The crate version in `Cargo.toml` and the version in every manifest move together; CI checks it.
 
+## The command API changes only after a run
+
+What an agent sees of browser-cmd — a command's name, arguments and help text, the text a command prints,
+the skill — was arrived at by reading traces of agents at work, and each form it accepts is one they
+already wrote. So:
+
+- No command is added, removed or renamed, no argument or output changed, and no existing syntax given a
+  second meaning, on the strength of a request, a competitor's feature list or an idea alone.
+- A change to it starts from traces: how agents already try to do the thing, and what they write.
+- It lands only after a run on the validation tasks with the change, set beside a run without it, and
+  after the traces of both were read, not only the scores compared. If those tasks do not exercise the
+  change, tasks that do are collected first and run.
+- Settings that are off by default, flags for programs (`--json`) and what happens around the commands
+  (installing, packaging, the daemon) are held to the same run when they change what an agent reads,
+  `--help` included.
+
 ## Browser hygiene
 
 Close only what you started. Use a fresh profile (`BROWSER_CMD_PROFILE`), an explicit session and a

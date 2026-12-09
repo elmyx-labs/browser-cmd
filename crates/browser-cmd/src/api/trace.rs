@@ -15,11 +15,8 @@ const KEPT: usize = 50;
 fn recorded(argv: &[String]) -> String {
     match argv {
         [name, typed @ ..] if name == "type" => {
-            // Where the text came from is a name, not the text.
-            let ours = |word: &&String| {
-                ["@", "env=", "file="].iter().any(|start| word.starts_with(start))
-                    || matches!(word.as_str(), "submit" | "--brief")
-            };
+            let ours =
+                |word: &&String| word.starts_with('@') || matches!(word.as_str(), "submit" | "--brief");
             let kept: Vec<&str> = typed.iter().filter(ours).map(String::as_str).collect();
             format!("type {} (the typed text is not recorded)", kept.join(" "))
         }
@@ -97,8 +94,6 @@ mod tests {
     fn typed_text_stays_out_of_the_trace_and_the_ref_stays_in() {
         let argv = ["type", "@e3.4", "hunter2", "submit"].map(String::from);
         assert_eq!(recorded(&argv), "type @e3.4 submit (the typed text is not recorded)");
-        let argv = ["type", "@e3.4", "env=PASSWORD"].map(String::from);
-        assert_eq!(recorded(&argv), "type @e3.4 env=PASSWORD (the typed text is not recorded)");
         assert_eq!(recorded(&["click".to_owned(), "Sign in".to_owned()]), "click Sign in");
     }
 
