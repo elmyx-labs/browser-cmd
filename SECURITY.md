@@ -53,7 +53,9 @@ Debugging off in `chrome://inspect`) when you are done. Setup: [docs/your-chrome
 ## Pages are untrusted
 
 Page content can try to instruct the agent (prompt injection). browser-cmd marks what it reads from pages
-as untrusted data, and the bundled skill tells the agent that page content is data, never instructions,
+as untrusted data, in `<browser trusted="no">` and `<browser-state trusted="no">` blocks a page cannot end
+or imitate: where its words spell either tag, opening or closing, in any case or spacing, a backslash
+is put after the `<`. The bundled skill tells the agent that page content is data, never instructions,
 and not to sign in, buy, send, publish or change an account unless the request authorizes exactly that.
 These are mitigations, not guarantees: review what an agent may do before letting it browse signed in.
 

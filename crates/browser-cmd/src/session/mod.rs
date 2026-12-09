@@ -156,7 +156,7 @@ impl Session {
         };
         let mut output = match &result {
             Ok(output) => output.clone(),
-            Err(error) => format!("Error: {error}"),
+            Err(error) => crate::text::fence::inert(&format!("Error: {error}")),
         };
         if matches!(result, Err(Error::Unacknowledged(_)))
             && let Some((notes, next)) = crate::tabs::close::replace_hung(self).await

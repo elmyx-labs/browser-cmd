@@ -8,7 +8,7 @@ use crate::session::pdf::saved_pdf;
 use crate::session::state::State;
 use crate::session::visual::visual;
 use crate::session::{Session, notes};
-use crate::text::fence::bounded_state;
+use crate::text::fence::{bounded_state, inert};
 use crate::{Error, Result};
 
 /// How many times a state is captured again when the page re-rendered under the capture.
@@ -82,5 +82,8 @@ pub(crate) async fn after(session: &mut Session, tab: &Tab, action: &str) -> Res
     notes.extend(visual(session, tab, empty).await);
     let capped = notes::capped(landed.settled).map_or_else(String::new, |warning| format!(" {warning}"));
     let notes = notes.iter().map(|note| format!("\n{note}")).collect::<String>();
-    Ok(format!("{action}.{capped}{notes}\n{}", bounded_state(state, session.settings().limits.state)))
+    // The action line and the notes quote the page too — a name, a dialog's
+    // words — outside the block, where a tag of ours would read as one.
+    let said = inert(&format!("{action}.{capped}{notes}"));
+    Ok(format!("{said}\n{}", bounded_state(state, session.settings().limits.state)))
 }
