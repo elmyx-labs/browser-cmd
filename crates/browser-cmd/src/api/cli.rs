@@ -3,6 +3,7 @@
 
 use crate::api::client::Daemon;
 use crate::api::command;
+use crate::api::report::Report;
 use crate::api::trace::trace;
 use crate::text::fence::{STATE, unfenced};
 use crate::{Error, Result};
@@ -25,27 +26,27 @@ fn local_time() -> Option<String> {
     Some(format!("{} ({zone})", String::from_utf8(date.stdout).ok()?.trim()))
 }
 
-pub async fn run(argv: &[String]) -> Result<()> {
+pub async fn run(argv: &[String], report: &mut Report) -> Result<()> {
     crate::env::check()?;
     let (name, rest) = argv.split_first().ok_or_else(|| Error::Config("no command".into()))?;
     match name.as_str() {
-        "batch" => return batch().await,
-        "restart" => return restart().await,
-        "stop" => return stop().await,
-        "doctor" => return crate::api::doctor::run().await,
+        "batch" => return batch(report).await,
+        "restart" => return restart(report).await,
+        "stop" => return stop(report).await,
+        "doctor" => return crate::api::doctor::run(report).await,
         "back" | "forward" => {
             let argv: Vec<String> =
                 ["navigate".into(), name.clone()].into_iter().chain(rest.to_vec()).collect();
-            return Box::pin(run(&argv)).await;
+            return Box::pin(run(&argv, report)).await;
         }
         _ => {}
     }
     // A passive check of the daemon transport.
     if name == "status" {
         let found = crate::api::doctor::daemon(&crate::api::http::address()).await?;
-        println!("daemon: {found}");
+        report.say(&format!("daemon: {found}"));
         if let Some(clock) = local_time() {
-            println!("Local time: {clock}");
+            report.say(&format!("Local time: {clock}"));
         }
         return Ok(());
     }
@@ -63,35 +64,45 @@ pub async fn run(argv: &[String]) -> Result<()> {
     let brief = flags.iter().any(|word| word == "--brief") || crate::env::flag("BRIEF")?.unwrap_or(false);
     let raw = flags.iter().any(|word| word == "--raw");
     if rest.len() == 1 && matches!(rest[0].as_str(), "--help" | "-h") {
-        println!("{} {}\n\n{}", command.name, command.usage, command.about);
+        report.set("usage", command.usage);
+        report.set("about", command.about);
+        report.say(&format!("{} {}\n\n{}", command.name, command.usage, command.about));
         return Ok(());
     }
-    let arguments = command.arguments(&rest)?;
+    let arguments = command.arguments(&rest).inspect_err(|error| report.fail("bad-arguments", error))?;
     mark_used();
-    let daemon = Daemon::connect(&std::env::current_exe()?).await?;
-    let reply = match daemon.call(command.name, arguments).await {
+    // But for a setting that does not parse, no daemon answering is why it failed.
+    let daemon = Daemon::connect(&std::env::current_exe()?).await.inspect_err(|error| {
+        if error.kind() != "config" {
+            report.fail("daemon-unreachable", error);
+        }
+    })?;
+    let mut reply = match daemon.ask(command.name, arguments, report.detailed()).await {
         Ok(reply) => reply,
         Err(error) => {
-            trace(&daemon, argv, &error.to_string(), false).await;
+            report.files(trace(&daemon, argv, &error.to_string(), false).await);
             return Err(error);
         }
     };
     if reply.ok && brief {
-        println!("{}", briefly(command.name, &reply.output));
+        report.say(&briefly(command.name, &reply.output));
     } else if raw && matches!(command.name, "eval" | "text") {
-        println!("{}", unwrapped(command.name, &reply.output));
+        report.say(&unwrapped(command.name, &reply.output));
     } else {
-        println!("{}", reply.output);
+        report.say(&reply.output);
     }
+    report.page(reply.page.take());
     if !reply.ok {
-        eprintln!("browser-cmd: {}", reason(&reply.output));
+        let reason = reason(&reply.output);
+        eprintln!("browser-cmd: {reason}");
+        let kind = reply.error.as_deref().unwrap_or("tool");
         eprintln!(
-            "browser-cmd: command={} status={} kind={}",
+            "browser-cmd: command={} status={} kind={kind}",
             command.name,
             if reply.unacknowledged() { "unknown" } else { "error" },
-            reply.error.as_deref().unwrap_or("tool")
         );
-        trace(&daemon, argv, &reply.output, !reply.unacknowledged()).await;
+        report.fail(reply.code.as_deref().unwrap_or(kind), reason);
+        report.files(trace(&daemon, argv, &reply.output, !reply.unacknowledged()).await);
         return Err(if reply.unacknowledged() {
             Error::Unacknowledged(command.name.into())
         } else {
@@ -103,7 +114,7 @@ pub async fn run(argv: &[String]) -> Result<()> {
 
 /// Stop the daemon — its Chrome closes gracefully — and start one again, so
 /// that changed settings take effect without finding its process.
-async fn restart() -> Result<()> {
+async fn restart(report: &mut Report) -> Result<()> {
     let address = crate::api::http::address();
     let limits = crate::api::http::Limits::from_env()?;
     // Only a browser-cmd daemon is stopped: another program on the port is not asked, nor sent a token.
@@ -114,19 +125,19 @@ async fn restart() -> Result<()> {
         crate::api::client::stop(&address, &limits).await?;
     }
     let daemon = Daemon::connect(&std::env::current_exe()?).await?;
-    println!("daemon: restarted at {}", daemon.address());
+    report.say(&format!("daemon: restarted at {}", daemon.address()));
     Ok(())
 }
 
-async fn stop() -> Result<()> {
+async fn stop(report: &mut Report) -> Result<()> {
     let address = crate::api::http::address();
     let limits = crate::api::http::Limits::from_env()?;
     match crate::api::client::daemon_at(&address, &limits).await? {
         Some(build) if crate::api::http::ours(&build) => {
             crate::api::client::stop(&address, &limits).await?;
-            println!("daemon: stopped at {address}, its Chrome closed");
+            report.say(&format!("daemon: stopped at {address}, its Chrome closed"));
         }
-        _ => println!("daemon: none at {address}"),
+        _ => report.say(&format!("daemon: none at {address}")),
     }
     Ok(())
 }
@@ -135,7 +146,7 @@ async fn stop() -> Result<()> {
 /// says one line, the last says all it would alone, and the first to fail
 /// stops the rest with its whole answer — the page as it stood at the failure —
 /// and a ledger of the lines done and the lines not run.
-async fn batch() -> Result<()> {
+async fn batch(report: &mut Report) -> Result<()> {
     let script = std::io::read_to_string(std::io::stdin())?;
     let lines: Vec<&str> =
         script.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
@@ -150,12 +161,14 @@ async fn batch() -> Result<()> {
         if index + 1 < lines.len() {
             argv.push("--brief".into());
         }
+        let mut step = report.step();
         let ran = match argv.first().is_some_and(|name| name == "batch") {
             true => Err(Error::Config("a batch cannot hold another batch".into())),
-            false => Box::pin(run(&argv)).await,
+            false => Box::pin(run(&argv, &mut step)).await,
         };
+        report.result(step.finish(&argv[0], &ran));
         if let Err(error) = ran {
-            println!("\n{}", ledger(&lines, index));
+            report.say(&format!("\n{}", ledger(&lines, index)));
             return Err(error);
         }
     }

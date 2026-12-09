@@ -94,7 +94,7 @@ impl Refs {
         self.evidence.get(*self.evidence_by_node.get(&node)?).map(|reference| reference.frame_id.as_str())
     }
 
-    #[cfg(test)]
+    /// The latest render's refs, in page order.
     pub(crate) fn references(&self) -> Vec<Reference> {
         self.evidence.clone()
     }

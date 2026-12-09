@@ -26,7 +26,7 @@ impl Execute for Session {
         match crate::api::command::find(name) {
             Some(command) => {
                 let acting = command.acts(&args);
-                self.perform(command.name, command.changing, acting, command.run, args).await
+                self.perform(command.name, command.changing, acting, command.run, args, false).await
             }
             None => Outcome::failed(format!("Error: unknown command {name}"), "tool"),
         }
@@ -110,6 +110,7 @@ mod canvas;
 mod choose;
 mod conditions;
 mod context;
+mod data;
 mod detection;
 mod diagnostics;
 mod downloads;

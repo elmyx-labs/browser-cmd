@@ -24,7 +24,7 @@ pub(crate) async fn saved_pdf(session: &mut Session, tab: &Tab, document: &Value
         ));
     }
     let bytes = crate::text::base64::unbase64(fetched["data"].as_str()?)?;
-    let (path, _) = crate::workspace::spill(session.settings(), "document", "pdf", 1, &bytes).ok()?;
+    let path = session.output.spill(session.settings(), "document", "pdf", &bytes).ok()?;
     session.document.saved_pdf = Some(loader);
     let relative = session.relative(&path);
     Some(format!(
