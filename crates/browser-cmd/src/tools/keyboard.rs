@@ -114,11 +114,12 @@ async fn insert(session: &mut Session, tab: &Tab, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Replace one field's text: the field named, or the one that took the focus
-/// when the named one was clicked — the input inside a wrapper, the field of a
-/// dialog a combobox opens. The field typed into comes back, and what it reads
-/// afterwards when a mask, a length limit or a script rewrote it: reported,
-/// not refused.
+/// Replace one field's text: the field named, or, for a combobox, searchbox or
+/// textbox, the one that took the focus when it was clicked — the input inside
+/// a wrapper, the field of a dialog a combobox opens. Anything else that takes
+/// no text is refused unclicked. The field typed into comes back, and what it
+/// reads afterwards when a mask, a length limit or a script rewrote it:
+/// reported, not refused.
 pub(crate) async fn enter(
     session: &mut Session,
     tab: &Tab,
@@ -126,6 +127,8 @@ pub(crate) async fn enter(
     text: &str,
 ) -> Result<(i64, Option<String>)> {
     let named = session.field(reference)?;
+    let role = session.document.refs.role_for(named);
+    let field = matches!(role, Some("combobox" | "searchbox" | "textbox"));
     let world = &mut session.document.world;
     let editable = world.call_on(tab, named, EDITABLE, Vec::new()).await? == Value::Bool(true);
     let no_input = || {
@@ -135,6 +138,9 @@ pub(crate) async fn enter(
              first, then type; otherwise target a textbox, searchbox, or combobox by @ref."
         ))
     };
+    if !editable && !field {
+        return Err(no_input());
+    }
     // A date, time, colour or range field takes no keystrokes (a colour
     // click opens a native picker the renderer waits on), so the value is set
     // and announced as a person's choice would be.
@@ -155,12 +161,17 @@ pub(crate) async fn enter(
         false => no_input(),
     })?;
     let world = &mut session.document.world;
-    let _ = world.node_result(tab, Some(named), TOOK_FOCUS, vec![json!(false)]).await;
+    if field {
+        let _ = world.node_result(tab, Some(named), TOOK_FOCUS, vec![json!(false)]).await;
+    }
     session.hand.click(tab, x, y).await?;
     session.hand.pause(crate::input::hand::tempo::TO_THE_KEYS).await;
     let world = &mut session.document.world;
-    let took = world.node_result(tab, Some(named), TOOK_FOCUS, vec![json!(true)]).await;
-    let node = match took.ok().and_then(|took| took.node) {
+    let took = match field {
+        true => world.node_result(tab, Some(named), TOOK_FOCUS, vec![json!(true)]).await.ok(),
+        false => None,
+    };
+    let node = match took.and_then(|took| took.node) {
         Some(took) => took,
         None if editable => named,
         None => return Err(no_input()),

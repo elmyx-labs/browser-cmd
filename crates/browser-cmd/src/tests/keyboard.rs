@@ -331,47 +331,50 @@ fn handle(state: &str, line: &str) -> String {
     rest[rest.find('@').unwrap()..].split_whitespace().next().unwrap().to_owned()
 }
 
-/// A button that reveals a field, or a wrapper around one, is typed into
-/// through the field its click gave the focus; one that opens nothing is
-/// refused as it was, with the field focused before left alone.
+/// A combobox that reveals a field, or wraps one, is typed into through the
+/// field its click gave the focus. Anything else that takes no text is refused
+/// unclicked, and a plain button that reveals a field as it was: the keys are
+/// not followed there.
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
-async fn real_chrome_types_into_the_field_a_click_on_the_named_element_gives_the_focus() {
+async fn real_chrome_types_into_the_field_a_click_on_the_named_combobox_gives_the_focus() {
     let address = serve(
         r#"<!doctype html><meta charset=utf-8><title>t</title><input id=first aria-label=First autofocus>
-        <button id=reveal>Search the site</button><input id=q aria-label=Query hidden>
-        <button>Plain</button><div role=button tabindex=0>Menu</div>
+        <button id=reveal role=combobox aria-label="Search the site">Search</button><input id=q hidden>
+        <button id=plain>Plain</button><input id=p hidden>
+        <div role=button tabindex=0 onclick="document.title += ' menu'">Menu</div><a href="/next">Onward</a>
         <div role=combobox aria-label=Place style="display:inline-block"><input id=inner></div>
-        <script>reveal.onclick = () => { q.hidden = false; q.focus(); };</script>"#
+        <script>
+        reveal.onclick = () => { q.hidden = false; q.focus(); };
+        plain.onclick = () => { p.hidden = false; p.focus(); };
+        </script>"#
             .to_owned(),
     );
     on_page(address, async |session, opened| {
-        let values = "[first.value, q.value, inner.value].join('|')";
+        let values =
+            "[first.value, q.value, inner.value, p.value, document.title, location.pathname].join('|')";
         let eval = async |session: &mut Session| {
             session.execute("eval", json!({ "expression": values })).await.output
         };
-        let plain = handle(&opened.output, "button \"Plain\"");
-        let refused = session.execute("type", json!({ "ref": plain, "text": "lost" })).await;
-        assert!(!refused.ok && refused.output.contains("the keys did not reach it"), "{}", refused.output);
-        let menu = handle(&opened.output, "button \"Menu\"");
-        let refused = session.execute("type", json!({ "ref": menu, "text": "lost" })).await;
-        assert!(
-            !refused.ok && refused.output.contains("not an input. If it opens a field"),
-            "{}",
-            refused.output
-        );
-        assert!(eval(session).await.contains("\"||\""), "{}", eval(session).await);
+        for line in ["button \"Menu\"", "link \"Onward\""] {
+            let named = handle(&opened.output, line);
+            let refused = session.execute("type", json!({ "ref": named, "text": "lost" })).await;
+            let said = "not an input. If it opens a field";
+            assert!(!refused.ok && refused.output.contains(said), "{line}: {}", refused.output);
+        }
+        assert!(eval(session).await.contains("\"||||t|/\""), "clicked: {}", eval(session).await);
 
         let typed = session.execute("type", json!({ "ref": "First", "text": "kept" })).await;
         assert!(typed.ok && typed.output.starts_with("Typed."), "{}", typed.output);
-        assert!(eval(session).await.contains("\"kept||\""), "{}", eval(session).await);
-
-        let reveal = handle(&opened.output, "button \"Search the site\"");
-        let typed = session.execute("type", json!({ "ref": reveal, "text": "blue kettle" })).await;
+        let typed = session.execute("type", json!({ "ref": "Search the site", "text": "blue kettle" })).await;
         assert!(typed.ok && typed.output.starts_with("Typed."), "{}", typed.output);
         let typed = session.execute("type", json!({ "ref": "Place", "text": "Lisbon" })).await;
         assert!(typed.ok && typed.output.starts_with("Typed."), "{}", typed.output);
-        assert!(eval(session).await.contains("\"kept|blue kettle|Lisbon\""), "{}", eval(session).await);
+        assert!(eval(session).await.contains("\"kept|blue kettle|Lisbon||t|/\""), "{}", eval(session).await);
+
+        let plain = handle(&opened.output, "button \"Plain\"");
+        let refused = session.execute("type", json!({ "ref": plain, "text": "lost" })).await;
+        assert!(!refused.ok && refused.output.contains("the keys did not reach it"), "{}", refused.output);
     })
     .await;
 }

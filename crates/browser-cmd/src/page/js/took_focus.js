@@ -1,6 +1,6 @@
 function (clicked) {
-  // Called on the element named to type into, before the click that focuses it
-  // and after. After: the element taking text that took the focus instead —
+  // Called on the combobox, searchbox or textbox named to type into, before
+  // the click that focuses it and after. After: the element taking text that took the focus instead —
   // one inside it, or one shown only since the click that did not have the
   // focus before, as the field of a dialog the click opened.
   const FIELDS = ':read-write,[role=combobox],[role=searchbox],[role=textbox]';
