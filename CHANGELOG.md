@@ -11,6 +11,9 @@
   pages took 20 s and more, and takes 2 to 5 s.
 - `scroll down 500` scrolls 500 px, as `scroll down amount=500` does: a number after the direction was
   dropped and the page scrolled the default 700 px. A number alone, a negative one, or two amounts are refused.
+- An `eval` line in a `batch` hands the page its expression as written: `eval document.querySelector('h1').id`
+  lost its quotes to the line's splitting and failed in the page. An expression that is one quoted string, `-`
+  and the `--raw` and `--brief` flags read as before.
 
 ## 0.2.0
 

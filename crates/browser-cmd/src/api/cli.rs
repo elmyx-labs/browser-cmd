@@ -51,13 +51,12 @@ pub async fn run(argv: &[String]) -> Result<()> {
     }
     let command = command::find(name).ok_or_else(|| Error::Config(format!("no such command: {name}")))?;
     // Output flags lead or trail the arguments, so text in between stays as typed.
-    let is_flag = |word: &String| matches!(word.as_str(), "--brief" | "--raw");
     let mut rest = rest.to_vec();
     let mut flags = Vec::new();
-    while rest.last().is_some_and(is_flag) {
+    while rest.last().is_some_and(|word| is_flag(word)) {
         flags.extend(rest.pop());
     }
-    while rest.first().is_some_and(is_flag) {
+    while rest.first().is_some_and(|word| is_flag(word)) {
         flags.push(rest.remove(0));
     }
     let brief = flags.iter().any(|word| word == "--brief") || crate::env::flag("BRIEF")?.unwrap_or(false);
@@ -99,6 +98,11 @@ pub async fn run(argv: &[String]) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// A word that says how the answer is printed, not what the command is to do.
+fn is_flag(word: &str) -> bool {
+    matches!(word, "--brief" | "--raw")
 }
 
 /// Stop the daemon — its Chrome closes gracefully — and start one again, so
@@ -144,7 +148,7 @@ async fn batch() -> Result<()> {
     }
     let steps: Vec<Vec<String>> = lines
         .iter()
-        .map(|line| words(line.strip_prefix("browser-cmd ").unwrap_or(line)))
+        .map(|line| step(line.strip_prefix("browser-cmd ").unwrap_or(line)))
         .collect::<Result<_>>()?;
     for (index, mut argv) in steps.into_iter().enumerate() {
         if index + 1 < lines.len() {
@@ -175,6 +179,56 @@ fn ledger(lines: &[&str], failed: usize) -> String {
         ledger.extend(lines[failed + 1..].iter().map(|line| format!("\n{line}")));
     }
     ledger
+}
+
+/// A batch line as one command's words. No shell stands between an `eval` line
+/// and the page, so its expression is taken as written, with the quotes its
+/// JavaScript needs — unless the whole of it is one quoted string, which is
+/// unquoted as a shell would have.
+fn step(line: &str) -> Result<Vec<String>> {
+    let after = line.strip_prefix("eval").filter(|rest| rest.starts_with(char::is_whitespace));
+    let Some(mut expression) = after.map(str::trim) else {
+        return words(line);
+    };
+    let (mut argv, mut trailing) = (vec!["eval".to_owned()], Vec::new());
+    while let Some((flag, rest)) = expression
+        .split_once(char::is_whitespace)
+        .or(Some((expression, "")))
+        .filter(|(flag, _)| is_flag(flag))
+    {
+        argv.push(flag.to_owned());
+        expression = rest.trim_start();
+    }
+    while let Some((rest, flag)) =
+        expression.rsplit_once(char::is_whitespace).filter(|(_, flag)| is_flag(flag))
+    {
+        trailing.insert(0, flag.to_owned());
+        expression = rest.trim_end();
+    }
+    match expression {
+        "" => {}
+        quoted if one_quoted(quoted) => argv.extend(words(quoted)?),
+        written => argv.push(written.to_owned()),
+    }
+    argv.extend(trailing);
+    Ok(argv)
+}
+
+/// Whether the text is one quoted string from its first character to its last.
+fn one_quoted(text: &str) -> bool {
+    let mut chars = text.chars();
+    let Some(quote @ ('"' | '\'')) = chars.next() else {
+        return false;
+    };
+    while let Some(c) = chars.next() {
+        if c == quote {
+            return chars.next().is_none();
+        }
+        if quote == '"' && c == '\\' {
+            chars.next();
+        }
+    }
+    false
 }
 
 /// A line split as a shell would split it: on spaces, except inside quotes.
@@ -306,5 +360,68 @@ mod tests {
         assert_eq!(super::words(r#"text "say \"hi\"" "#).unwrap(), ["text", "say \"hi\""]);
         assert_eq!(super::words("click ''").unwrap(), ["click", ""]);
         assert!(super::words("text \"open").is_err());
+    }
+
+    /// What `eval` is asked to evaluate and the flags beside it, as `run` reads its words.
+    fn asked(argv: Vec<String>) -> (String, Vec<String>) {
+        assert_eq!(argv[0], "eval");
+        let (flags, expression): (Vec<String>, Vec<String>) =
+            argv[1..].iter().cloned().partition(|word| is_flag(word));
+        (expression.join(" "), flags)
+    }
+
+    #[test]
+    fn an_eval_line_that_worked_in_a_batch_reads_as_it_did() {
+        for line in [
+            "eval 'document.title'",
+            "eval 'document.title' --raw",
+            "eval --raw 'document.title'",
+            "eval --raw --brief \"document.title\"",
+            "eval document.title",
+            "eval document.title --raw",
+            "eval window.scrollTo(0,140)",
+            "eval 1 + 1",
+            "eval -",
+            "eval - --raw",
+            "eval",
+            "eval --raw",
+            r#"eval '{"expression":"document.title"}'"#,
+            r#"eval "document.querySelector('input[aria-label=\"Max.\"]').focus()""#,
+            r#"eval 'document.querySelector("input[aria-label=\"Max.\"]").focus()'"#,
+            r#"eval '({width:innerWidth,height:innerHeight,title:document.querySelector("h1").getBoundingClientRect().toJSON(),holidays:[...document.querySelectorAll("h4")].map(e=>({text:e.innerText,rect:e.getBoundingClientRect().toJSON()}))})'"#,
+            r#"eval "Array.from(document.querySelectorAll('h3')).filter(e=>e.textContent.includes('2014/15')).map(e=>({text:e.textContent,rect:e.getBoundingClientRect().toJSON()}))""#,
+        ] {
+            assert_eq!(asked(step(line).unwrap()), asked(words(line).unwrap()), "{line}");
+        }
+        assert_eq!(step("eval -").unwrap(), ["eval", "-"], "stdin is still asked for by its own word");
+        assert_eq!(step(r#"eval '{"a":1}' --raw"#).unwrap(), ["eval", r#"{"a":1}"#, "--raw"]);
+        assert_eq!(step("evaluate 'x'").unwrap(), ["evaluate", "x"], "only the command eval");
+        assert_eq!(
+            step(r#"type @e1.2 "New York, NY" submit"#).unwrap(),
+            ["type", "@e1.2", "New York, NY", "submit"]
+        );
+        assert_eq!(step("eval 'document.title").unwrap(), ["eval", "'document.title"], "the page refuses it");
+        assert!(step("text \"open").is_err());
+    }
+
+    /// Each as a model wrote it in a batch, and the page was handed it with the quotes gone.
+    #[test]
+    fn an_unquoted_eval_line_in_a_batch_reaches_the_page_as_written() {
+        for expression in [
+            "({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,title:document.querySelector('h1').getBoundingClientRect().toJSON(),holidays:Array.from(document.querySelectorAll('h4')).map(e=>({text:e.textContent,rect:e.getBoundingClientRect().toJSON()}))})",
+            r#"({width:innerWidth,height:innerHeight,dateY:Array.from(document.querySelectorAll("h3")).find(e=>e.innerText==="Tuesday, December 8, 2026")?.getBoundingClientRect().top,carolinaY:document.querySelectorAll("section.Scoreboard")[3].getBoundingClientRect().bottom})"#,
+            r#"({viewport:{width:innerWidth,height:innerHeight},elements:Array.from(document.querySelectorAll("h1,h2,table")).filter(e=>e.getBoundingClientRect().height>0).slice(0,3).map(e=>({text:e.innerText.slice(0,70),top:e.getBoundingClientRect().top,height:e.getBoundingClientRect().height}))})"#,
+            r"({count:document.querySelectorAll('[data-testid=property-card]').length,candidates:Array.from(document.querySelectorAll('[data-testid=property-card]')).filter(e=>Number(e.querySelector('[data-testid=review-score]')?.textContent?.match(/Scored ([\d.]+)/)?.[1])>=9).map(e=>({name:e.querySelector('[data-testid=title]')?.textContent,score:e.querySelector('[data-testid=review-score]')?.textContent}))})",
+            r#"({viewport:[innerWidth,innerHeight],heading:document.querySelector("h1").getBoundingClientRect().toJSON(),row:Array.from(document.querySelectorAll("tr")).find(e=>e.textContent.includes("2020–2021")).getBoundingClientRect().toJSON(),retirement:Array.from(document.querySelectorAll("p")).filter(e=>e.textContent.includes("Smith ended his professional")).map(e=>({text:e.textContent,rect:e.getBoundingClientRect().toJSON()}))})"#,
+            "({width:innerWidth,height:innerHeight,title:document.querySelector('h1').getBoundingClientRect().toJSON(),holidays:Array.from(document.querySelectorAll('h4')).map(x=>({text:x.textContent,rect:x.getBoundingClientRect().toJSON()}))})",
+            "window.scrollTo(0,140)",
+            r#"document.querySelectorAll("a").length"#,
+            "[...document.links].map(a => a.href)",
+            r#"'a' + "b""#,
+        ] {
+            let line = format!("eval {expression}");
+            assert_eq!(step(&line).unwrap(), ["eval", expression], "{line}");
+            assert_eq!(step(&format!("{line} --raw")).unwrap(), ["eval", expression, "--raw"], "{line}");
+        }
     }
 }
