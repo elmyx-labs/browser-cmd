@@ -133,3 +133,54 @@ async fn real_chrome_finds_a_name_written_with_non_breaking_spaces() {
     })
     .await;
 }
+
+/// A frame attached or loaded while an action aims moves the tab's epoch, not
+/// the document the ref is of: the action aims once more instead of failing.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_acts_by_ref_while_frames_of_the_page_come_and_go() {
+    // `storm()` attaches and detaches a frame every millisecond, for a
+    // bounded time or until the press arrives; a script outside the page's
+    // world starts it with an event.
+    let address = serve(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <button onclick="count.textContent=Number(count.textContent)+1">Add</button><output id="count">0</output>
+        <input id="Note" aria-label="Note">
+        <script>
+        let until = 0, last = 0;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+            if (performance.now() - last >= 1) {
+                document.body.append(document.createElement('iframe'));
+                document.body.lastChild.remove();
+                last = performance.now();
+            }
+            if (performance.now() < until) channel.port2.postMessage(0);
+        };
+        function storm() { until = performance.now() + 60; channel.port2.postMessage(0); }
+        document.addEventListener('mousedown', () => until = 0, true);
+        document.addEventListener('storm', storm);
+        </script>"#
+            .to_owned(),
+    );
+    on_page(address, async |session, opened| {
+        let handle = |name: &str| {
+            let line = opened.output.lines().find(|line| line.contains(name)).unwrap_or_default();
+            line.split_whitespace().find(|word| word.starts_with('@')).expect("a ref").to_owned()
+        };
+        let (add, note) = (handle("\"Add\""), handle("\"Note\""));
+        // While a click aims, and while a field is looked at before its click.
+        for (command, args) in
+            [("click", json!({ "ref": add })), ("type", json!({ "ref": note, "text": "kept" }))]
+        {
+            let start = "document.dispatchEvent(new Event('storm'))";
+            let started = session.execute("eval", json!({ "expression": start })).await;
+            assert!(started.ok, "{}", started.output);
+            let acted = session.execute(command, args).await;
+            assert!(acted.ok, "{command}: {}", acted.output);
+        }
+        let read = session.execute("eval", json!({ "expression": "count.textContent + Note.value" })).await;
+        assert!(read.output.contains("1kept"), "{}", read.output);
+    })
+    .await;
+}

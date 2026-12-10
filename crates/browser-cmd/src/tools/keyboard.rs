@@ -6,7 +6,7 @@ use crate::chrome::tab::Tab;
 use crate::input::hand::Hand;
 use crate::page::js::{CLEAR_EDITABLE, EDITABLE, FIELD_VALUE, SELECT_OPTION, SET_VALUE};
 use crate::session::{Session, after};
-use crate::tools::aim::aim;
+use crate::tools::aim::{aim, shaken};
 use crate::tools::args::args;
 use crate::tools::submission::{Submit, guard_submission};
 use crate::{Error, Result};
@@ -123,7 +123,11 @@ pub(crate) async fn enter(
     text: &str,
 ) -> Result<Option<String>> {
     let node = session.field(reference)?;
-    if session.document.world.call_on(tab, node, EDITABLE, Vec::new()).await? != Value::Bool(true) {
+    let mut editable = session.document.world.call_on(tab, node, EDITABLE, Vec::new()).await;
+    if shaken(session, tab, reference, &editable).await {
+        editable = session.document.world.call_on(tab, node, EDITABLE, Vec::new()).await;
+    }
+    if editable? != Value::Bool(true) {
         return Err(Error::Tool(format!(
             "cannot type into {reference}: it does not take text — it is a button or a display \
              element, not an input. If it opens a field (a search icon, a combobox), click it \

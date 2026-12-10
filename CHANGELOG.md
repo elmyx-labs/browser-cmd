@@ -17,6 +17,9 @@
 - `click` aims once more at a target the page moved while the pointer was on its way (a Google Maps list
   loading rows above it), and says "the target moved before the click landed" only when it is gone from
   under the pointer the second time too.
+- An action by ref no longer fails with "document changed during capture" because a frame of the page
+  attached or loaded while it was aiming (a game in a frame, right after `navigate`): it aims once more when
+  the ref's own document still stands, and never after the press.
 
 ## 0.2.0
 
