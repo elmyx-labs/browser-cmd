@@ -2,6 +2,7 @@
 //! where its widget is.
 
 use std::sync::LazyLock;
+use std::time::Duration;
 use tokio::time::Instant;
 
 use regex::Regex;
@@ -97,10 +98,15 @@ pub(crate) async fn detect(world: &mut World, tab: &Tab, waits: &Waits) -> Resul
     })
 }
 
+/// How long the browser is given to hand over the whole document. It answers
+/// in milliseconds or, on some pages (a Google results page among them), not
+/// at all; a page it cannot hand over is searched no further.
+const WHOLE_DOCUMENT: Duration = Duration::from_secs(2);
+
 /// The first visible iframe whose `src` matches, wherever the page hid it:
 /// its host and its box.
 pub(crate) async fn frame(tab: &Tab, pattern: &Regex) -> Option<(String, Rect)> {
-    let document = crate::page::dom::document(tab).await.ok()?;
+    let document = tokio::time::timeout(WHOLE_DOCUMENT, crate::page::dom::document(tab)).await.ok()?.ok()?;
     let mut frames = Vec::new();
     find_iframes(&document["root"], pattern, &mut frames);
     for (src, node) in frames {
