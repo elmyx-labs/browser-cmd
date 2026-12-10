@@ -38,6 +38,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "Browser.downloadWillBegin",
             "Browser.downloadProgress",
             "Inspector.targetCrashed",
+            "Inspector.targetReloadedAfterCrash",
             "Log.entryAdded",
             "Target.detachedFromTarget",
             "Target.attachedToTarget",

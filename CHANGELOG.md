@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A headless browser no longer leaves a site's service worker held when the browser starts it again: a
+  navigation that goes through the worker (a loaded Google Maps opened at another of its addresses) was
+  refused with "did not start answering" in 0.2.0. A service or shared worker has one session, the
+  browser's, and is let go again each time it starts.
+
 ## 0.2.0
 
 What surrounds the commands: telling builds apart, releasing, and finding out what went wrong.

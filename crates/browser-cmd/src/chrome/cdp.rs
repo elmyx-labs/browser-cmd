@@ -196,7 +196,7 @@ impl Cdp {
     /// override, each held until it has it.
     pub(crate) async fn disguise(&self, identity: Value) -> Result<()> {
         self.events().disguise = Some(identity);
-        self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets()).await.map(drop)
+        self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets(&[])).await.map(drop)
     }
 
     /// The browser's own user agent.

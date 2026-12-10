@@ -115,8 +115,10 @@ impl Events {
     /// in a process of its own would each name the browser headless. So each
     /// is given the same identity before its first script runs, a document is
     /// told to hold what it starts the same way, and then it is let go. What
-    /// carries no identity is let go and left.
-    fn disguised(&self, params: &Value) -> Vec<Reply> {
+    /// carries no identity is let go and, when the browser itself announced
+    /// it, left; what a page announced (`parent` is that page's session) ends
+    /// with the page, and the browser's own session knows no session of a page's.
+    fn disguised(&self, parent: &str, params: &Value) -> Vec<Reply> {
         let Some(session) = params["sessionId"].as_str() else { return Vec::new() };
         let command = |method: &str, params: Value| Reply::now(Some(session), method, params);
         let kind = params["targetInfo"]["type"].as_str().unwrap_or_default();
@@ -132,7 +134,8 @@ impl Events {
             commands.push(command(method, identity.clone()));
         }
         if document {
-            commands.push(command("Target.setAutoAttach", hold_targets()));
+            commands
+                .push(command("Target.setAutoAttach", hold_targets(&["service_worker", "shared_worker"])));
         }
         // The override lives as long as the session that set it; a session
         // that set none is not kept.
@@ -140,7 +143,7 @@ impl Events {
         if params["waitingForDebugger"] == true {
             commands.push(command("Runtime.runIfWaitingForDebugger", json!({})));
         }
-        if !kept {
+        if !kept && parent.is_empty() {
             commands.push(Reply::now(None, "Target.detachFromTarget", json!({ "sessionId": session })));
         }
         commands
@@ -171,7 +174,14 @@ impl Events {
             "Page.fileChooserOpened" => {
                 self.choosers.insert(session.to_owned(), params["backendNodeId"].as_i64());
             }
-            "Target.attachedToTarget" if self.disguise.is_some() => return self.disguised(params),
+            "Target.attachedToTarget" if self.disguise.is_some() => return self.disguised(session, params),
+            // A worker whose session is kept is held again each time the
+            // browser starts it, with no new attachment to say so: a service
+            // worker stopped when idle and started for the next request of
+            // its site would never answer it.
+            "Inspector.targetReloadedAfterCrash" if self.disguise.is_some() => {
+                return vec![Reply::now(Some(session), "Runtime.runIfWaitingForDebugger", json!({}))];
+            }
             // A window a page opens takes the focus from it, as the browser
             // does it: at once, not when the session comes to follow it there.
             "Target.targetCreated" if params["targetInfo"]["type"] == "page" => {
@@ -313,9 +323,16 @@ fn chance() -> f64 {
     (drawn >> 11) as f64 / (1_u64 << 53) as f64
 }
 
-/// Attach to every target started from here on, each held until it is let go.
-pub(crate) fn hold_targets() -> Value {
-    json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true })
+/// Attach to every target started from here on, each held until it is let go,
+/// but for the kinds in `left`. A service or shared worker is the browser's
+/// to announce: a page that announced it too would give it a second session,
+/// each to be answered for whenever the worker starts again.
+pub(crate) fn hold_targets(left: &[&str]) -> Value {
+    // Naming a filter replaces the browser's own, which leaves these two out.
+    let mut filter: Vec<Value> =
+        left.iter().chain(&["browser", "tab"]).map(|kind| json!({ "type": kind, "exclude": true })).collect();
+    filter.push(json!({}));
+    json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": filter })
 }
 
 #[cfg(test)]
@@ -521,10 +538,15 @@ mod tests {
     #[test]
     fn a_held_target_is_given_the_identity_then_let_go() {
         let mut events = Events { disguise: Some(json!({ "userAgent": "UA" })), ..Events::default() };
+        let mut told = |parent: Option<&str>, kind: &str, waiting: bool| -> Vec<Reply> {
+            let mut attached = json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":kind},"waitingForDebugger":waiting}});
+            if let Some(parent) = parent {
+                attached["sessionId"] = json!(parent);
+            }
+            events.apply(&attached, Dialogs::Accept)
+        };
         let mut sent = |kind: &str, waiting: bool| -> Vec<String> {
-            let attached = json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":kind},"waitingForDebugger":waiting}});
-            let commands = events.apply(&attached, Dialogs::Accept);
-            commands.into_iter().map(|command| command.method).collect()
+            told(None, kind, waiting).into_iter().map(|command| command.method).collect()
         };
         let document =
             ["Network.setUserAgentOverride", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"];
@@ -537,7 +559,43 @@ mod tests {
                 ["Emulation.setUserAgentOverride", "Runtime.runIfWaitingForDebugger"]
             );
         }
-        assert_eq!(sent("worker", true), ["Runtime.runIfWaitingForDebugger", "Target.detachFromTarget"]);
+        assert_eq!(sent("other", true), ["Runtime.runIfWaitingForDebugger", "Target.detachFromTarget"]);
+        // What a page announced is let go and ends with the page.
+        let methods: Vec<String> =
+            told(Some("page"), "worker", true).into_iter().map(|command| command.method).collect();
+        assert_eq!(methods, ["Runtime.runIfWaitingForDebugger"]);
+    }
+
+    #[test]
+    fn a_page_holds_no_worker_the_browser_announces() {
+        let left = |held: Value| -> Vec<String> {
+            let filter = held["filter"].as_array().unwrap().clone();
+            assert_eq!(filter.last(), Some(&json!({})), "everything else is held");
+            filter
+                .iter()
+                .filter(|entry| entry["exclude"] == true)
+                .map(|entry| entry["type"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(left(hold_targets(&[])), ["browser", "tab"]);
+        let mut events = Events { disguise: Some(json!({ "userAgent": "UA" })), ..Events::default() };
+        let attached = json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page"},"waitingForDebugger":true}});
+        let held = events.apply(&attached, Dialogs::Accept).remove(1);
+        assert_eq!(left(held.params), ["service_worker", "shared_worker", "browser", "tab"]);
+    }
+
+    #[test]
+    fn a_kept_worker_started_again_is_let_go_again() {
+        let restarted =
+            json!({"sessionId":"worker","method":"Inspector.targetReloadedAfterCrash","params":{}});
+        let mut events = Events { disguise: Some(json!({ "userAgent": "UA" })), ..Events::default() };
+        let told = events.apply(&restarted, Dialogs::Accept);
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (told[0].session.as_deref(), told[0].method.as_str()),
+            (Some("worker"), "Runtime.runIfWaitingForDebugger")
+        );
+        assert!(Events::default().apply(&restarted, Dialogs::Accept).is_empty());
     }
 
     #[test]
