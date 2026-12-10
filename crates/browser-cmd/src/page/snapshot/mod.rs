@@ -50,11 +50,11 @@ pub(crate) struct Refs {
     /// saying so would say nothing.
     before: HashMap<String, usize>,
     shown: HashMap<String, usize>,
-    /// The value each handle showed in the previous render, and in this one.
+    /// What each handle's line showed in the previous render, and in this one.
     /// Keyed by handle rather than by role and name, because two controls can
     /// share both of those and a handle names exactly one node.
-    was_value: HashMap<String, String>,
-    value: HashMap<String, String>,
+    was_showing: HashMap<String, String>,
+    showing: HashMap<String, String>,
     /// What the previous render showed and this one does not.
     gone: Vec<String>,
     revision: u64,
@@ -127,7 +127,7 @@ impl Refs {
         self.evidence.clear();
         self.evidence_by_node.clear();
         self.before = std::mem::take(&mut self.shown);
-        self.was_value = std::mem::take(&mut self.value);
+        self.was_showing = std::mem::take(&mut self.showing);
         self.gone.clear();
         self.landmarks.clear();
         self.in_landmark = false;
@@ -219,9 +219,12 @@ impl Refs {
                 _ => None,
             };
             let (handle, fresh) = issued.map_or((None, false), |(handle, fresh)| (Some(handle), fresh));
-            let mark = self.mark(&role, &name, handle.as_deref(), &value, fresh);
-            let line =
-                Line::node(depth, &role, &name, handle, mark, tail(node, frame, &name, &value, closed));
+            let tail = |urls| tail(node, frame, &name, &value, closed, urls);
+            // Compared as an action's state prints it: a value in full, and no
+            // address, which only an explicit snapshot adds to the line.
+            let showing = format!("{value}{}", tail(false));
+            let mark = self.mark(&role, &name, handle.as_deref(), &showing, fresh);
+            let line = Line::node(depth, &role, &name, handle, mark, tail(frame.urls));
             if !lines.last_mut().is_some_and(|last| last.join(&line)) {
                 lines.push(line);
             }

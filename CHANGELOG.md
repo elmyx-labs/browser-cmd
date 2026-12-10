@@ -14,6 +14,9 @@
 - An `eval` line in a `batch` hands the page its expression as written: `eval document.querySelector('h1').id`
   lost its quotes to the line's splitting and failed in the page. An expression that is one quoted string, `-`
   and the `--raw` and `--brief` flags read as before.
+- An action's reply prints a control whose state changed, marked `[changed]`: a checkbox ticked, a button
+  enabled, a tab selected or a menu expanded changed no value, so the reply counted them unchanged and a
+  `snapshot` was needed to see them.
 
 ## 0.2.0
 

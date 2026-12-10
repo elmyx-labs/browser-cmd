@@ -78,7 +78,7 @@ impl Line {
     }
 }
 
-pub(super) fn tail(node: &Value, frame: &Frame, name: &str, value: &str, closed: bool) -> String {
+pub(super) fn tail(node: &Value, frame: &Frame, name: &str, value: &str, closed: bool, urls: bool) -> String {
     let mut line = String::new();
     if !value.is_empty() && value != name {
         line.push_str(&format!(
@@ -94,7 +94,7 @@ pub(super) fn tail(node: &Value, frame: &Frame, name: &str, value: &str, closed:
         let keep = matches!(
             key,
             "checked" | "selected" | "expanded" | "disabled" | "required" | "readonly" | "level"
-        ) || (key == "url" && frame.urls);
+        ) || (key == "url" && urls);
         if keep {
             let value = ax_text(&property["value"]);
             let value = match key {
