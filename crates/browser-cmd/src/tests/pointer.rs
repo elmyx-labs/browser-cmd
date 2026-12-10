@@ -435,3 +435,47 @@ async fn real_chrome_typing_whose_keys_miss_the_field_says_so() {
     })
     .await;
 }
+
+/// A list that loads rows above the target while the pointer travels to it,
+/// as a Maps result list does: the click aims once more and lands.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_aims_again_at_a_target_that_moved_under_the_pointer() {
+    let address = serve(moving(true));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "See more" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("opened"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A target that moves every time the pointer does is not chased: the second
+/// miss is refused, and nothing is clicked.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_a_target_that_keeps_moving_under_the_pointer() {
+    let address = serve(moving(false));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "See more" })).await;
+        let told = "the target moved before the click landed — \"Capital Parking\" is under the cursor now";
+        assert!(!clicked.ok && clicked.output.contains(told), "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("closed"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A page whose button is pushed down by a row put above it when the pointer
+/// comes over it: the first time only, or every time.
+fn moving(once: bool) -> String {
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>t</title><style>body{{margin:0}} #rows div{{height:40px}}</style>
+        <div id="rows"></div><button onclick="out.textContent='opened'">See more</button><p id="out">closed</p>
+        <script>
+        document.querySelector('button').addEventListener('mouseover',
+            () => rows.insertAdjacentHTML('beforeend', '<div>Capital Parking</div>'), {{ once: {once} }});
+        </script>"#
+    )
+}

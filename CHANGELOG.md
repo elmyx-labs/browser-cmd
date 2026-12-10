@@ -14,6 +14,9 @@
   and by `scroll TEXT`.
 - A stylesheet or script set inside a control without a role is no longer read as its name: `click "All"` on a
   Google consent page listed CSS source among the things the name matched.
+- `click` aims once more at a target the page moved while the pointer was on its way (a Google Maps list
+  loading rows above it), and says "the target moved before the click landed" only when it is gone from
+  under the pointer the second time too.
 
 ## 0.2.0
 
