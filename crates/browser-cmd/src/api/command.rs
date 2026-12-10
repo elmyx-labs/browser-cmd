@@ -239,7 +239,7 @@ pub const CATALOGUE: &[Command] = &[
             if point.is_some() {
                 words.remove(0);
             }
-            // A number after a direction is how far, as `amount=` is; alone it is neither that nor text.
+            // A number after a direction is how far, as `amount=` is; alone it is text to scroll to, as it was.
             let mut amounts: Vec<&str> = amount.iter().map(|amount| &amount["amount=".len()..]).collect();
             let mut args = match words.split_first().map(|(first, rest)| (first.as_str(), rest)) {
                 None => json!({}),
@@ -248,7 +248,6 @@ pub const CATALOGUE: &[Command] = &[
                     amounts.extend(rest.iter().filter(number).map(String::as_str));
                     json!({ "direction": direction })
                 }
-                Some((_, [])) if number(&&words[0]) => return Err(whole()),
                 Some(_) => json!({ "to": words.join(" ") }),
             };
             if let Some(handle) = handle {
@@ -744,15 +743,15 @@ mod tests {
             (&["Results", "bottom"], json!({"to":"Results bottom"})),
             (&["down", "there"], json!({"direction":"down"})),
             (&["bottom", "500"], json!({"to":"bottom"})),
+            (&["2024"], json!({"to":"2024"})),
+            (&["-500"], json!({"to":"-500"})),
+            (&["@e1a.3", "2024"], json!({"ref":"@e1a.3", "to":"2024"})),
+            (&["640,300", "2024"], json!({"x":640.0, "y":300.0, "to":"2024"})),
         ];
         for (words, args) in read {
             assert_eq!(scroll(words).unwrap(), *args, "{words:?}");
         }
         let refused: &[&[&str]] = &[
-            &["500"],
-            &["@e1a.3", "500"],
-            &["640,300", "500"],
-            &["-500"],
             &["down", "-500"],
             &["down", "500", "amount=500"],
             &["down", "500", "300"],
