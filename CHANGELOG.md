@@ -9,6 +9,8 @@
 - Looking for a CAPTCHA's checkbox no longer waits out a browser call's whole patience on a page whose
   document the browser will not hand over: a navigation, `back` or click that lands on some Google results
   pages took 20 s and more, and takes 2 to 5 s.
+- `scroll down 500` scrolls 500 px, as `scroll down amount=500` does: a number after the direction was
+  dropped and the page scrolled the default 700 px. A number alone, a negative one, or two amounts are refused.
 
 ## 0.2.0
 

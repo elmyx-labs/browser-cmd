@@ -221,7 +221,7 @@ pub const CATALOGUE: &[Command] = &[
     },
     Command {
         name: "scroll",
-        usage: "[@ref | X,Y] [up|down|left|right|bottom|top|TEXT] [amount=PX]",
+        usage: "[@ref | X,Y] [up|down|left|right [PX]|bottom|top|TEXT] [amount=PX]",
         about: "Turn the wheel over the page, or scroll to an edge until the page stops growing — which \
                 loads a whole infinite list in one call. Any other text brings the first element bearing \
                 it into view. With a ref and no direction it scrolls that element into view; with a ref \
@@ -231,16 +231,24 @@ pub const CATALOGUE: &[Command] = &[
         parse: |rest| {
             let mut words = rest.to_vec();
             let amount = words.iter().position(|word| word.starts_with("amount=")).map(|at| words.remove(at));
+            let whole = || Error::Config("scroll amount must be a whole number of pixels".into());
+            let number = |word: &&String| word.parse::<i64>().is_ok();
             let handle = words.iter().position(|word| word.starts_with('@')).map(|at| words.remove(at));
             // A point leads, as the usage line puts it, so text with a comma in it stays text.
             let point = words.first().map(|word| spot(word)).filter(|target| target.get("x").is_some());
             if point.is_some() {
                 words.remove(0);
             }
-            let mut args = match words.first().map(String::as_str) {
+            // A number after a direction is how far, as `amount=` is; alone it is neither that nor text.
+            let mut amounts: Vec<&str> = amount.iter().map(|amount| &amount["amount=".len()..]).collect();
+            let mut args = match words.split_first().map(|(first, rest)| (first.as_str(), rest)) {
                 None => json!({}),
-                Some(edge @ ("bottom" | "top")) => json!({ "to": edge }),
-                Some(direction @ ("up" | "down" | "left" | "right")) => json!({ "direction": direction }),
+                Some((edge @ ("bottom" | "top"), _)) => json!({ "to": edge }),
+                Some((direction @ ("up" | "down" | "left" | "right"), rest)) => {
+                    amounts.extend(rest.iter().filter(number).map(String::as_str));
+                    json!({ "direction": direction })
+                }
+                Some((_, [])) if number(&&words[0]) => return Err(whole()),
                 Some(_) => json!({ "to": words.join(" ") }),
             };
             if let Some(handle) = handle {
@@ -249,11 +257,10 @@ pub const CATALOGUE: &[Command] = &[
             for (key, value) in point.as_ref().and_then(Value::as_object).into_iter().flatten() {
                 args[key] = value.clone();
             }
-            if let Some(amount) = amount {
-                let pixels = amount["amount=".len()..]
-                    .parse::<u32>()
-                    .map_err(|_| Error::Config("scroll amount must be a whole number of pixels".into()))?;
-                args["amount"] = json!(pixels);
+            match amounts[..] {
+                [] => {}
+                [pixels] => args["amount"] = json!(pixels.parse::<u32>().map_err(|_| whole())?),
+                _ => return Err(whole()),
             }
             Ok(args)
         },
@@ -705,10 +712,63 @@ mod tests {
     }
 
     #[test]
-    fn scroll_takes_a_ref_as_a_word() {
+    fn scroll_reads_every_form_of_its_words_and_a_number_after_a_direction_is_the_amount() {
         let scroll = |words: &[&str]| {
             arguments("scroll", &words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
         };
+        let read: &[(&[&str], Value)] = &[
+            (&[], json!({})),
+            (&["down"], json!({"direction":"down"})),
+            (&["up"], json!({"direction":"up"})),
+            (&["left"], json!({"direction":"left"})),
+            (&["right"], json!({"direction":"right"})),
+            (&["down", "amount=500"], json!({"direction":"down", "amount":500})),
+            (&["amount=500", "down"], json!({"direction":"down", "amount":500})),
+            (&["amount=500"], json!({"amount":500})),
+            (&["down", "500"], json!({"direction":"down", "amount":500})),
+            (&["up", "200"], json!({"direction":"up", "amount":200})),
+            (&["left", "40"], json!({"direction":"left", "amount":40})),
+            (&["right", "40"], json!({"direction":"right", "amount":40})),
+            (&["@e1a.3", "down", "300"], json!({"ref":"@e1a.3", "direction":"down", "amount":300})),
+            (&["down", "300", "@e1a.3"], json!({"ref":"@e1a.3", "direction":"down", "amount":300})),
+            (&["640,300", "down", "300"], json!({"x":640.0, "y":300.0, "direction":"down", "amount":300})),
+            (&["top"], json!({"to":"top"})),
+            (&["bottom"], json!({"to":"bottom"})),
+            (&["@e1a.3", "top"], json!({"ref":"@e1a.3", "to":"top"})),
+            (&["640,300"], json!({"x":640.0, "y":300.0})),
+            (&["640,300", "bottom"], json!({"x":640.0, "y":300.0, "to":"bottom"})),
+            (&["Customer reviews"], json!({"to":"Customer reviews"})),
+            (&["4 stops"], json!({"to":"4 stops"})),
+            (&["4", "stops"], json!({"to":"4 stops"})),
+            (&["2014/15 – 61 goals"], json!({"to":"2014/15 – 61 goals"})),
+            (&["Results", "bottom"], json!({"to":"Results bottom"})),
+            (&["down", "there"], json!({"direction":"down"})),
+            (&["bottom", "500"], json!({"to":"bottom"})),
+        ];
+        for (words, args) in read {
+            assert_eq!(scroll(words).unwrap(), *args, "{words:?}");
+        }
+        let refused: &[&[&str]] = &[
+            &["500"],
+            &["@e1a.3", "500"],
+            &["640,300", "500"],
+            &["-500"],
+            &["down", "-500"],
+            &["down", "500", "amount=500"],
+            &["down", "500", "300"],
+            &["down", "amount=far"],
+            &["down", "amount=-5"],
+        ];
+        for words in refused {
+            let refusal = scroll(words).unwrap_err().to_string();
+            assert!(
+                refusal.contains(
+                    "scroll amount must be a whole number of pixels
+usage: browser-cmd scroll "
+                ),
+                "{words:?}: {refusal}"
+            );
+        }
         assert_eq!(scroll(&["@e1a.3"]).unwrap(), json!({"ref":"@e1a.3"}));
         assert_eq!(scroll(&["@e1a.3", "down"]).unwrap(), json!({"ref":"@e1a.3", "direction":"down"}));
         assert_eq!(
