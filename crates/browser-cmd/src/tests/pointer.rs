@@ -137,6 +137,31 @@ async fn real_chrome_clicks_a_role_less_control_by_text() {
     .await;
 }
 
+/// A stylesheet set inside a control is not among its words: it neither makes
+/// the control a match for a name nor shows in the list of those that match.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_names_a_role_less_control_by_its_words_and_not_its_stylesheet() {
+    let address = serve(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <div style="cursor:pointer" onclick="out.textContent='declined'"><style>.agree{display:block}</style>Decline cookies</div>
+        <div style="cursor:pointer" onclick="out.textContent='agreed'">I agree</div>
+        <div style="cursor:pointer" onclick="out.textContent='settings'">Cookie settings</div>
+        <p id="out">unanswered</p>"#
+            .to_owned(),
+    );
+    on_page(address, async |session, _| {
+        let several = session.execute("click", json!({ "ref": "cookie" })).await;
+        let listed = r#""cookie" matches several clickable things: ["Decline cookies","Cookie settings"]"#;
+        assert!(!several.ok && several.output.contains(listed), "{}", several.output);
+        let clicked = session.execute("click", json!({ "ref": "Agree" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("agreed"), "{}", read.output);
+    })
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
 async fn real_chrome_right_clicks_for_a_context_menu() {

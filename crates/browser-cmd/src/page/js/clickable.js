@@ -30,7 +30,17 @@ function (text) {
     try { const s = getComputedStyle(el); if (s.visibility === "hidden" || s.display === "none") return false; } catch (e) {}
     return true;
   };
-  const label = (el) => plain(el.getAttribute("aria-label") || el.textContent || el.value || "");
+  // The words on an element. A stylesheet or a script set inside it is not
+  // among them, though textContent hands its source over with the rest.
+  const UNREAD = "style,script,noscript,template";
+  const words = (el) => {
+    if (!el.querySelector(UNREAD)) return el.textContent;
+    let text = "";
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode()); ) if (!node.parentElement.closest(UNREAD)) text += node.data;
+    return text;
+  };
+  const label = (el) => plain(el.getAttribute("aria-label") || words(el) || el.value || "");
   // Descend open shadow roots, where design systems keep their real buttons:
   // a flat querySelectorAll stops at the custom-element host and never sees
   // the control inside it.
@@ -49,7 +59,7 @@ function (text) {
   if (leaves.length > 1) {
     const names = leaves
       .slice(0, AMBIGUOUS_SHOWN)
-      .map((el) => (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, NAME_CHARS));
+      .map((el) => (el.getAttribute("aria-label") || words(el) || "").trim().slice(0, NAME_CHARS));
     return { node: null, detail: JSON.stringify(names) };
   }
   return { node: leaves[0], detail: null };

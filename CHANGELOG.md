@@ -12,6 +12,8 @@
 - A name the page writes with non-breaking or narrow spaces ("36 mo." with U+00A0 in it) is found when typed
   with ordinary ones: by `click`, `type` and the other actions that take a name, by `select` for an option
   and by `scroll TEXT`.
+- A stylesheet or script set inside a control without a role is no longer read as its name: `click "All"` on a
+  Google consent page listed CSS source among the things the name matched.
 
 ## 0.2.0
 
