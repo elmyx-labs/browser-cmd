@@ -9,6 +9,9 @@
 - Looking for a CAPTCHA's checkbox no longer waits out a browser call's whole patience on a page whose
   document the browser will not hand over: a navigation, `back` or click that lands on some Google results
   pages took 20 s and more, and takes 2 to 5 s.
+- `retry-clean` on a blank tab reopens the address that went unanswered: the one a navigation there got no
+  answer from, or the page shown by the tab it took over from when that one was closed for not answering.
+  It was refused with "browser navigation accepts only http and https, not about".
 
 ## 0.2.0
 

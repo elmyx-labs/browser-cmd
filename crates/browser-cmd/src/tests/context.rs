@@ -357,3 +357,102 @@ async fn closing_a_session_after_its_browser_went_ends_it() {
     })
     .await;
 }
+
+/// A server that holds every request for `/never` and the first one for
+/// `/once` without a word, and answers the rest with a page.
+fn serve_with_silences() -> std::net::SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let once = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let once = once.clone();
+            std::thread::spawn(move || {
+                let mut request = [0_u8; 8192];
+                let _ = std::io::Read::read(&mut stream, &mut request);
+                let silent = request.starts_with(b"GET /never ")
+                    || request.starts_with(b"GET /once ")
+                        && !once.swap(true, std::sync::atomic::Ordering::SeqCst);
+                if silent {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    return;
+                }
+                let body = "<!doctype html><title>t</title><h1>Answered</h1>";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+            });
+        }
+    });
+    address
+}
+
+/// A blank tab whose navigation nobody answered is retried at that address,
+/// not refused for being blank; a tab blank from the start has none to retry.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_retries_clean_the_address_a_blank_tab_got_no_answer_from() {
+    let address = serve_with_silences();
+    on_page_with(
+        address,
+        |settings| settings.waits.navigate = std::time::Duration::from_secs(2),
+        async |session, _| {
+            assert!(session.execute("tab", json!({ "action": "new" })).await.ok);
+            let blank = session.execute("retry-clean", json!({})).await;
+            assert!(!blank.ok && blank.output.contains("only http and https, not about"), "{}", blank.output);
+
+            let never = format!("http://{address}/never");
+            let refused = session.execute("navigate", json!({ "url": never })).await;
+            assert!(!refused.ok && refused.output.contains("URL: about:blank"), "{}", refused.output);
+            let again = session.execute("retry-clean", json!({})).await;
+            let said = format!("{never} did not start answering within 2 s");
+            assert!(!again.ok && again.output.contains(&said), "{}", again.output);
+
+            let refused =
+                session.execute("navigate", json!({ "url": format!("http://{address}/once") })).await;
+            assert!(!refused.ok && refused.output.contains("did not start answering"), "{}", refused.output);
+            let retried = session.execute("retry-clean", json!({})).await;
+            assert!(retried.ok, "{}", retried.output);
+            assert!(retried.output.starts_with("Retried in a clean isolated browser context."));
+            assert!(retried.output.contains(&format!("URL: http://{address}/once")), "{}", retried.output);
+            assert!(retried.output.contains("Answered"), "{}", retried.output);
+            let context = session.current().await.unwrap().info().await.unwrap().context;
+            assert_eq!(context.as_deref(), session.book.context.as_deref(), "in the clean context");
+
+            // The address belongs to the tab that asked for it: another blank tab has none.
+            assert!(!session.execute("navigate", json!({ "url": never })).await.ok);
+            assert!(session.execute("tab", json!({ "action": "new" })).await.ok);
+            let other = session.execute("retry-clean", json!({})).await;
+            assert!(!other.ok && other.output.contains("only http and https, not about"), "{}", other.output);
+        },
+    )
+    .await;
+}
+
+/// The fresh tab that takes over from one closed for not answering is retried
+/// at the page that one showed.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_retries_clean_the_page_a_tab_closed_for_not_answering_showed() {
+    let address = serve("<!doctype html><title>t</title><h1>Alive</h1>".into());
+    on_page_with(
+        address,
+        |settings| settings.waits.request = std::time::Duration::from_secs(3),
+        async |session, _| {
+            let tab = session.current().await.unwrap();
+            let _ = tab.send(
+                "Runtime.evaluate",
+                json!({ "expression": "setTimeout(() => { while (true) {} }, 100)", "returnByValue": true }),
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let stuck = session.execute("text", json!({})).await;
+            assert!(!stuck.ok && stuck.output.contains("stopped answering"), "{}", stuck.output);
+            let retried = session.execute("retry-clean", json!({})).await;
+            assert!(retried.ok && retried.output.contains("Alive"), "{}", retried.output);
+            assert!(retried.output.contains(&format!("URL: http://{address}/")), "{}", retried.output);
+        },
+    )
+    .await;
+}

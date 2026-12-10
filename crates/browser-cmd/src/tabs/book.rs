@@ -44,6 +44,10 @@ pub(crate) struct Book {
     pub(crate) earlier: Option<Saved>,
     /// A word on the file the tabs came from, said once.
     pub(crate) notice: Option<String>,
+    /// The web address the active tab was asked for and never got an answer
+    /// from, or the one the tab it took over from showed when that stopped
+    /// answering: what a clean retry opens while the tab shows no page.
+    pub(crate) unanswered: Option<String>,
 }
 
 impl Book {
@@ -159,6 +163,10 @@ impl Book {
         let (left, next) =
             (self.active.as_ref().map(|t| t.target.clone()), tab.as_ref().map(|t| t.target.clone()));
         self.previous.retain(|target| Some(target) != next.as_ref());
+        // It is that tab's to retry: a tab left for another, or closed, takes it along.
+        if left.is_some() && left != next {
+            self.unanswered = None;
+        }
         self.active = tab;
         (left, next)
     }
