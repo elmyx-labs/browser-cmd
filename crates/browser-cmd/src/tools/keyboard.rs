@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::chrome::tab::Tab;
 use crate::input::hand::Hand;
-use crate::page::js::{CLEAR_EDITABLE, EDITABLE, FIELD_VALUE, SELECT_OPTION, SET_VALUE};
+use crate::page::js::{CLEAR_EDITABLE, EDITABLE, FIELD_VALUE, SELECT_OPTION, SET_VALUE, TOOK_FOCUS};
 use crate::session::{Session, after};
 use crate::tools::aim::aim;
 use crate::tools::args::args;
@@ -24,17 +24,17 @@ pub(crate) async fn type_text(session: &mut Session, args: Value) -> Result<Stri
         again: bool,
     });
     let tab = session.current().await?;
-    let reads = match args.r#ref.as_deref() {
-        Some(reference) => enter(session, &tab, reference, &args.text)
-            .await?
-            .map_or_else(String::new, |now| format!("; field now reads {now:?}")),
+    let (node, reads) = match args.r#ref.as_deref() {
+        Some(reference) => {
+            let (node, now) = enter(session, &tab, reference, &args.text).await?;
+            (Some(node), now.map_or_else(String::new, |now| format!("; field now reads {now:?}")))
+        }
         None => {
             insert(session, &tab, &args.text).await?;
-            format!("; {} characters", args.text.chars().count())
+            (None, format!("; {} characters", args.text.chars().count()))
         }
     };
     if args.submit {
-        let node = args.r#ref.as_deref().and_then(|reference| session.field(reference).ok());
         guard_submission(session, &tab, Submit::Enter { node }, args.again).await?;
         crate::input::keys::press(&tab, &mut session.hand, "Enter").await?;
     }
@@ -114,40 +114,57 @@ async fn insert(session: &mut Session, tab: &Tab, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Replace one field's text. What it reads afterwards comes back when a mask,
-/// a length limit or a script rewrote it: reported, not refused.
+/// Replace one field's text: the field named, or the one that took the focus
+/// when the named one was clicked — the input inside a wrapper, the field of a
+/// dialog a combobox opens. The field typed into comes back, and what it reads
+/// afterwards when a mask, a length limit or a script rewrote it: reported,
+/// not refused.
 pub(crate) async fn enter(
     session: &mut Session,
     tab: &Tab,
     reference: &str,
     text: &str,
-) -> Result<Option<String>> {
-    let node = session.field(reference)?;
-    if session.document.world.call_on(tab, node, EDITABLE, Vec::new()).await? != Value::Bool(true) {
-        return Err(Error::Tool(format!(
+) -> Result<(i64, Option<String>)> {
+    let named = session.field(reference)?;
+    let world = &mut session.document.world;
+    let editable = world.call_on(tab, named, EDITABLE, Vec::new()).await? == Value::Bool(true);
+    let no_input = || {
+        Error::Tool(format!(
             "cannot type into {reference}: it does not take text — it is a button or a display \
              element, not an input. If it opens a field (a search icon, a combobox), click it \
              first, then type; otherwise target a textbox, searchbox, or combobox by @ref."
-        )));
-    }
+        ))
+    };
     // A date, time, colour or range field takes no keystrokes (a colour
     // click opens a native picker the renderer waits on), so the value is set
     // and announced as a person's choice would be.
-    let given =
-        session.document.world.call_on(tab, node, SET_VALUE, vec![Value::String(text.to_owned())]).await?;
+    let given = match editable {
+        true => world.call_on(tab, named, SET_VALUE, vec![Value::String(text.to_owned())]).await?,
+        false => Value::Null,
+    };
     match given.as_str() {
         None => {}
-        Some("") => return Ok(reads(session, tab, node, text).await),
+        Some("") => return Ok((named, reads(session, tab, named, text).await)),
         Some(wants) => {
             return Err(Error::Tool(format!("cannot put {text:?} into {reference}: it takes {wants}")));
         }
     }
     // Focus by clicking, as a person does.
-    let (x, y) = aim(session, tab, node)
-        .await
-        .map_err(|error| Error::Tool(format!("cannot type into {reference}: {error}")))?;
+    let (x, y) = aim(session, tab, named).await.map_err(|error| match editable {
+        true => Error::Tool(format!("cannot type into {reference}: {error}")),
+        false => no_input(),
+    })?;
+    let world = &mut session.document.world;
+    let _ = world.node_result(tab, Some(named), TOOK_FOCUS, vec![json!(false)]).await;
     session.hand.click(tab, x, y).await?;
     session.hand.pause(crate::input::hand::tempo::TO_THE_KEYS).await;
+    let world = &mut session.document.world;
+    let took = world.node_result(tab, Some(named), TOOK_FOCUS, vec![json!(true)]).await;
+    let node = match took.ok().and_then(|took| took.node) {
+        Some(took) => took,
+        None if editable => named,
+        None => return Err(no_input()),
+    };
     // Clear what is there before typing — nothing when it is empty, where
     // Backspace takes a multi-select's last choice away. A contenteditable is
     // cleared with a script: selecting it and pressing Backspace hangs the key
@@ -179,7 +196,7 @@ pub(crate) async fn enter(
             now.unwrap_or_default()
         )));
     }
-    Ok(now)
+    Ok((node, now))
 }
 
 /// The field's value when it differs from `text`.

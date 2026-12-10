@@ -329,3 +329,44 @@ async fn real_chrome_picks_with_the_keyboard_when_a_click_does_not_take() {
     })
     .await;
 }
+
+/// A combobox that opens a dialog with a field of its own to type in, as a
+/// flight search does for its origin: the text goes to that field, the
+/// suggestion is picked from its list, and the page records the choice.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_chooses_in_the_dialog_a_combobox_opens_to_type_in() {
+    let opener = [
+        "<input id=from role=combobox aria-label='Where from?' value=Budapest>",
+        "<button id=from role=combobox aria-haspopup=dialog aria-label='Where from?' value=Budapest>Budapest</button>",
+    ];
+    for opener in opener {
+        let address = serve(format!(
+            "<!doctype html><title>t</title>{opener}
+             <div id=dlg role=dialog aria-label='Enter your origin' hidden>
+             <input id=q role=combobox aria-label='Where else?' aria-controls=lb><ul id=lb role=listbox></ul></div>
+             <p id=out></p>
+             <script>
+             from.onclick = () => {{ dlg.hidden = false; q.focus(); }};
+             q.oninput = () => {{
+               lb.innerHTML = '';
+               for (const t of ['Lima', 'Lisbon', 'Lisburn']) if (q.value && t.toLowerCase().startsWith(q.value.toLowerCase())) {{
+                 const li = document.createElement('li');
+                 li.setAttribute('role', 'option'); li.textContent = t;
+                 li.onclick = () => {{ from.value = t; from.textContent = t; out.textContent = 'origin ' + t; dlg.hidden = true; }};
+                 lb.append(li);
+               }}
+             }};
+             </script>"
+        ));
+        on_page(address, async |session, _| {
+            let chose = session.execute("choose", json!({ "ref": "Where from?", "text": "Lisbon" })).await;
+            assert!(chose.ok, "{}", chose.output);
+            let said = "Chose \"Lisbon\" in Where from? — typed \"Lisbon\", clicked suggestion 1 of 1; the field \
+                        reads \"Lisbon\" and the list closed";
+            assert!(chose.output.starts_with(said), "{}", chose.output);
+            assert!(value(session, "out.textContent + '|' + from.value").await.contains("origin Lisbon|Lisbon"));
+        })
+        .await;
+    }
+}

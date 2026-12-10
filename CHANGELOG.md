@@ -12,6 +12,10 @@
 - `retry-clean` on a blank tab reopens the address that went unanswered: the one a navigation there got no
   answer from, or the page shown by the tab it took over from when that one was closed for not answering.
   It was refused with "browser navigation accepts only http and https, not about".
+- `type` and `choose` put the text into the field that took the focus when the named element was clicked:
+  the field of a dialog a combobox opens (Google Flights' "Where from?"), the input a button reveals or a
+  wrapper holds (Google Maps). `choose` picks from that field's list. They were refused with "the keys did
+  not reach it" or "not an input"; an element whose click focuses no such field is refused as before.
 
 ## 0.2.0
 
