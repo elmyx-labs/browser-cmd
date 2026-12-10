@@ -3,7 +3,10 @@ function (text) {
   // enough of them, and enough of each, to pick one — not the whole page.
   const AMBIGUOUS_SHOWN = 8;
   const NAME_CHARS = 60;
-  const want = text.trim().toLowerCase();
+  // A page writes its spaces as it likes — non-breaking, narrow, several — and
+  // whoever types the name writes one ordinary space.
+  const plain = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const want = plain(text);
   const clickable = (el) => {
     const role = el.getAttribute("role");
     if (["button","link","tab","menuitem","menuitemcheckbox","menuitemradio","option","checkbox","radio","switch"].includes(role)) return true;
@@ -27,7 +30,7 @@ function (text) {
     try { const s = getComputedStyle(el); if (s.visibility === "hidden" || s.display === "none") return false; } catch (e) {}
     return true;
   };
-  const label = (el) => (el.getAttribute("aria-label") || el.textContent || el.value || "").trim().toLowerCase();
+  const label = (el) => plain(el.getAttribute("aria-label") || el.textContent || el.value || "");
   // Descend open shadow roots, where design systems keep their real buttons:
   // a flat querySelectorAll stops at the custom-element host and never sees
   // the control inside it.

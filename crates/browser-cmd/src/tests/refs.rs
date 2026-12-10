@@ -99,3 +99,37 @@ async fn cached_refs_follow_frame_documents_without_invalidating_unrelated_or_sa
     })
     .await;
 }
+
+/// A page writes a name with non-breaking and narrow spaces; typed with
+/// ordinary ones it is still that name, for a click, a select and a scroll.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_finds_a_name_written_with_non_breaking_spaces() {
+    let address = serve(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <button onclick="out.textContent+='button '">36&nbsp;mo. at 8:25&#8239;PM</button>
+        <div style="cursor:pointer" onclick="out.textContent+='tile '">M5&nbsp;Max&#8239;chip</div>
+        <select aria-label="Term"><option>12 mo.<option>24&nbsp;mo.&#8239;plan</select>
+        <p id=out></p>
+        <div style="height:3000px"></div>
+        <h2 id=far>Your new MacBook&nbsp;Pro&#8239;now.</h2>"#
+            .to_owned(),
+    );
+    on_page(address, async |session, _| {
+        for name in ["36 mo. at 8:25 PM", "M5 Max chip"] {
+            let clicked = session.execute("click", json!({ "ref": name })).await;
+            assert!(clicked.ok, "{name}: {}", clicked.output);
+        }
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("button tile"), "{}", read.output);
+        let selected = session.execute("select", json!({ "ref": "Term", "option": "24 mo. plan" })).await;
+        assert!(selected.ok, "{}", selected.output);
+        let scrolled = session.execute("scroll", json!({ "to": "Your new MacBook Pro now." })).await;
+        assert!(scrolled.ok, "{}", scrolled.output);
+        let seen = session
+            .execute("eval", json!({ "expression": "(() => { const r = far.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()" }))
+            .await;
+        assert!(seen.output.contains("true"), "the text was not brought into view: {}", seen.output);
+    })
+    .await;
+}
