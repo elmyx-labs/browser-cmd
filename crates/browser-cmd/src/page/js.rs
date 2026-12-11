@@ -39,6 +39,7 @@ scripts! {
     SET_VALUE = "set_value.js";
     SUBMITS = "submits.js";
     SUGGESTIONS = "suggestions.js";
+    TOOK_FOCUS = "took_focus.js";
     VIEWPORT = "viewport.js";
     WALL = "wall.js";
     WEBGL_RENDERER = "webgl_renderer.js";

@@ -9,6 +9,31 @@
 - Looking for a CAPTCHA's checkbox no longer waits out a browser call's whole patience on a page whose
   document the browser will not hand over: a navigation, `back` or click that lands on some Google results
   pages took 20 s and more, and takes 2 to 5 s.
+- `retry-clean` on a blank tab reopens the address that went unanswered: the one a navigation there got no
+  answer from, or the page shown by the tab it took over from when that one was closed for not answering.
+  It was refused with "browser navigation accepts only http and https, not about".
+- `type` and `choose` put the text into the field that took the focus when the named combobox, searchbox or
+  textbox was clicked: the field of a dialog it opens (Google Flights' "Where from?"), the input it reveals
+  or wraps (Google Maps). `choose` picks from that field's list. They were refused with "the keys did not
+  reach it" or "not an input"; anything else that takes no text is refused as before, without a click.
+- A name the page writes with non-breaking or narrow spaces ("36 mo." with U+00A0 in it) is found when typed
+  with ordinary ones: by `click`, `type` and the other actions that take a name, by `select` for an option
+  and by `scroll TEXT`.
+- A stylesheet or script set inside a control without a role is no longer read as its name: `click "All"` on a
+  Google consent page listed CSS source among the things the name matched.
+- `click` aims once more at a target the page moved while the pointer was on its way (a Google Maps list
+  loading rows above it), and says "the target moved before the click landed" only when it is gone from
+  under the pointer the second time too.
+- An action by ref no longer fails with "document changed during capture" because a frame of the page
+  attached or loaded while it was aiming (a game in a frame, right after `navigate`): it aims once more when
+  the ref's own document still stands, and never after the press.
+- A control that is an empty box under its own row's text (a Google Flights result, a `div role="link"` laid
+  under the row) is clicked through that text instead of being refused as covered by it. A tooltip, a
+  dialog, another control, words with a handler of their own or a layer pinned to the window over it is
+  a cover as before.
+- A button inside a closed shadow root whose host has no box (a newsletter pop-up) is no longer refused as
+  covered by a node "0x0". A layer inside the shadow root is a cover as before, and so is an empty node
+  whose pseudo-element paints over a control (a backdrop, the thumb over Booking's price slider).
 - `scroll down 500` scrolls 500 px, as `scroll down amount=500` does: a number after the direction was
   dropped and the page scrolled the default 700 px. A number alone, a negative one, or two amounts are refused.
 - An `eval` line in a `batch` hands the page its expression as written: `eval document.querySelector('h1').id`

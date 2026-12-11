@@ -16,6 +16,11 @@ function(x, y) {
         if (!inner || inner === hit) break;
         hit = inner;
     }
+    // A closed shadow root is not descended into: the document stops at its
+    // host. When that host holds the target, the target's own root says what
+    // in it the point is over.
+    const holds = (outer) => { for (let e = this; e; e = e.parentNode || e.host) if (e === outer) return true; };
+    if (hit && !hit.contains(this) && holds(hit)) hit = this.getRootNode().elementFromPoint(x, y) || hit;
     if (!hit || hit === this || this.contains(hit) || hit.contains(this)) return null;
     // Part of the target itself: text inside its label, or a floating label,
     // placeholder or twin input sharing a wrapper with no other control. The
@@ -28,6 +33,23 @@ function(x, y) {
     const TWIN = 'textarea,[contenteditable],input:not([type=button],[type=submit],[type=reset],[type=image],[type=checkbox],[type=radio],[type=file])';
     const other = (e) => (e !== hit || !hit.matches(TWIN)) && !e.contains(this) && !this.contains(e);
     if (shared && shared !== document.body && ![...shared.querySelectorAll(CONTROLS)].some(other)) return null;
+    // Words laid over an empty box that is the control — a result row whose link
+    // is a bare backing under the row's text — are the control's face: a person
+    // clicks the row there. Only plain words inside that box count, in nothing a
+    // click would mean something else by: a control, a handler, a tooltip or
+    // dialog, a layer pinned to the window. And only in a wrapper about the
+    // size of the box, which makes it a row and not the page.
+    const APART = CONTROLS + ',a,[onclick],[role=tooltip],[role=dialog],[aria-modal=true],dialog';
+    const apart = (e) => e.matches(APART) || e.onclick || /fixed|sticky/.test(getComputedStyle(e).position);
+    const [face, own, row] = [hit, this, shared || hit].map((e) => e.getBoundingClientRect());
+    if (shared && shared !== document.body && !this.firstElementChild && !this.textContent.trim()
+        && (hit.innerText || '').trim()
+        && face.left >= own.left && face.top >= own.top && face.right <= own.right && face.bottom <= own.bottom
+        && row.width * row.height <= 2 * own.width * own.height) {
+        let plain = true;
+        for (let e = hit; e !== shared; e = e.parentElement) plain &&= !apart(e);
+        if (plain) return null;
+    }
     const words = (hit.getAttribute('aria-label') || hit.innerText || '').trim().slice(0, COVER_CHARS);
     if (words) return { node: hit, detail: JSON.stringify(words) };
     // Nothing to call it by: where it is, so it can be looked at or clicked.

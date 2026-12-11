@@ -10,6 +10,7 @@ use crate::chrome::cdp::Cdp;
 use crate::chrome::events::Note;
 use crate::tabs::book::Book;
 use crate::tabs::{Holder, fall_back, leave, switch, target_id};
+use crate::web::web_url;
 
 /// How long a tab gets to answer `1` before it counts as hung.
 const HUNG_PROBE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -102,17 +103,22 @@ pub(crate) async fn end(holder: &mut impl Holder) -> Result<Ended> {
 /// Close a tab that no longer answers even `1`, so the next command does not
 /// wait out every timeout, and go to the next: what it had to say, and where
 /// that is. A live browser is what tells a hung tab from a hung browser, which
-/// the host restarts.
+/// the host restarts. The page it showed, else the address it never got an
+/// answer from, stays the one a clean retry opens.
 pub(crate) async fn replace_hung(holder: &mut impl Holder) -> Option<(Vec<Note>, Option<String>)> {
     let tab = holder.book().active.clone()?;
     if crate::page::world::answers(&tab, HUNG_PROBE).await || !tab.cdp.alive() {
         return None;
     }
     let notes = tab.cdp.events().take_notes(&tab.session, &tab.target);
+    let book = holder.book();
+    let shown = book.registry.of(&tab.target).map(|entry| entry.url.clone());
+    let unanswered = shown.filter(|url| web_url(url).is_ok()).or(book.unanswered.take());
     let _ = holder.book().let_go(&tab.cdp, &tab.target).await;
     if holder.book().registry.of(&tab.target).is_some_and(|entry| entry.kept.is_none()) {
         holder.book().registry.forget(&tab.target);
     }
     let next = fall_back(holder).await.ok().flatten();
+    holder.book().unanswered = unanswered;
     Some((notes, next.map(|(_, url)| url)))
 }

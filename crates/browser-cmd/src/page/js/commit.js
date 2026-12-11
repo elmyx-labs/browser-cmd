@@ -3,9 +3,13 @@ function (index, wanted) {
   // reads it with the list closed, a multi-select marks it, it shows anew by
   // the field as a chip or a value, or the widget's hidden value changed. Also
   // what the field reads, and which option a keyboard has made active.
-  const c = globalThis.__choose, field = this, option = c.options[index];
+  // Called on the field named. Where the text went to another field, that one
+  // is read and asked for the focus while it shows, and the named one once it
+  // is gone, as the field of a dialog is when the choice closes it.
+  const c = globalThis.__choose, option = c.options[index];
   const norm = (s) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const visible = (e) => e.isConnected && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const field = c.field === this || visible(c.field) ? c.field : this;
   const reads = typeof field.value === 'string' ? field.value : field.innerText;
   const open = field.getAttribute('aria-expanded') !== 'false' && c.options.some(visible);
   const shown = () => [...c.scope.querySelectorAll('*')].some((e) =>
