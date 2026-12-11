@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 
 use crate::chrome::tab::Tab;
 use crate::input::hand::Hand;
-use crate::page::js::{CLEAR_EDITABLE, EDITABLE, FIELD_VALUE, SELECT_OPTION, SET_VALUE, TOOK_FOCUS};
+use crate::page::js::{
+    CLEAR_EDITABLE, EDITABLE, FIELD_VALUE, SELECT_OPTION, SET_VALUE, SUGGESTIONS, TOOK_FOCUS,
+};
 use crate::session::{Session, after};
 use crate::tools::aim::{aim, shaken};
 use crate::tools::args::args;
@@ -180,6 +182,12 @@ pub(crate) async fn enter(
         None if editable => named,
         None => return Err(no_input()),
     };
+    // The list a dialog's field opens with is not an answer to what is typed
+    // next: a choice in progress is told, so it waits for the list to change.
+    if node != named {
+        let moved = vec![json!("moved"), json!([])];
+        let _ = session.document.world.call_on(tab, node, SUGGESTIONS, moved).await;
+    }
     // Clear what is there before typing — nothing when it is empty, where
     // Backspace takes a multi-select's last choice away. A contenteditable is
     // cleared with a script: selecting it and pressing Backspace hangs the key
