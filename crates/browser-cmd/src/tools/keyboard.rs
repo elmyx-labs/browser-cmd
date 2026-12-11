@@ -6,7 +6,7 @@ use crate::chrome::tab::Tab;
 use crate::input::hand::Hand;
 use crate::page::js::{CLEAR_EDITABLE, EDITABLE, FIELD_VALUE, SELECT_OPTION, SET_VALUE, TOOK_FOCUS};
 use crate::session::{Session, after};
-use crate::tools::aim::aim;
+use crate::tools::aim::{aim, shaken};
 use crate::tools::args::args;
 use crate::tools::submission::{Submit, guard_submission};
 use crate::{Error, Result};
@@ -129,8 +129,12 @@ pub(crate) async fn enter(
     let named = session.field(reference)?;
     let role = session.document.refs.role_for(named);
     let field = matches!(role, Some("combobox" | "searchbox" | "textbox"));
+    let mut editable = session.document.world.call_on(tab, named, EDITABLE, Vec::new()).await;
+    if shaken(session, tab, reference, &editable).await {
+        editable = session.document.world.call_on(tab, named, EDITABLE, Vec::new()).await;
+    }
+    let editable = editable? == Value::Bool(true);
     let world = &mut session.document.world;
-    let editable = world.call_on(tab, named, EDITABLE, Vec::new()).await? == Value::Bool(true);
     let no_input = || {
         Error::Tool(format!(
             "cannot type into {reference}: it does not take text — it is a button or a display \

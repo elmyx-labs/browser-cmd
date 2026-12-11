@@ -28,20 +28,10 @@ pub(crate) async fn point(
     match (&target.r#ref, target.x, target.y) {
         (Some(reference), _, _) => match session.node(reference) {
             Ok(node) => {
-                let aimed = match find(session, tab, node).await {
-                    Ok(Ok(rect)) => aim_in(session, tab, node, rect).await,
-                    // Replaced since the state was read, as pages that render
-                    // twice do. Never rebound silently: the page is read again
-                    // and the element of the same role and name, if one, named.
-                    Ok(Err(stale)) => {
-                        session.document.state(tab, false, true).await?;
-                        Err(Error::Tool(match session.document.refs.renamed(reference) {
-                            Some(now) => format!("{stale}; the page re-rendered it, and it is now {now}"),
-                            None => stale,
-                        }))
-                    }
-                    Err(error) => Err(error),
-                };
+                let mut aimed = sight(session, tab, node, reference).await;
+                if shaken(session, tab, reference, &aimed).await {
+                    aimed = sight(session, tab, node, reference).await;
+                }
                 aimed.map_err(|error| Error::Tool(format!("cannot {verb} {reference}: {error}")))
             }
             // A name not in the accessibility tree may be a role-less custom
@@ -56,6 +46,34 @@ pub(crate) async fn point(
         (None, Some(x), Some(y)) => Ok((x, y)),
         _ => Err(Error::Tool(format!("{verb} needs a ref, or x and y"))),
     }
+}
+
+/// A point on the node a ref or name gave, or what became of the node.
+async fn sight(session: &mut Session, tab: &Tab, node: i64, reference: &str) -> Result<(f64, f64)> {
+    match find(session, tab, node).await? {
+        Ok(rect) => aim_in(session, tab, node, rect).await,
+        // Replaced since the state was read, as pages that render
+        // twice do. Never rebound silently: the page is read again
+        // and the element of the same role and name, if one, named.
+        Err(stale) => {
+            session.document.state(tab, false, true).await?;
+            Err(Error::Tool(match session.document.refs.renamed(reference) {
+                Some(now) => format!("{stale}; the page re-rendered it, and it is now {now}"),
+                None => stale,
+            }))
+        }
+    }
+}
+
+/// Whether to look once more, the page having come to rest: a frame attached
+/// or loaded meanwhile moved the tab's epoch under a look taken before any
+/// press, and the document the target is in still stands.
+pub(crate) async fn shaken<T>(session: &mut Session, tab: &Tab, reference: &str, looked: &Result<T>) -> bool {
+    let shaken = matches!(looked, Err(Error::DocumentChanged)) && session.node(reference).is_ok();
+    if shaken {
+        session.settle(tab).await;
+    }
+    shaken
 }
 
 /// A point on the element that a click will actually reach.
