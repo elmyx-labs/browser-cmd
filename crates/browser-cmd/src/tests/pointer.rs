@@ -479,3 +479,83 @@ fn moving(once: bool) -> String {
         </script>"#
     )
 }
+
+/// A result row as Google Flights builds it: the link is an empty box under
+/// the row's text, with a button of its own beside it. The words over the box
+/// are its face, so clicking the link picks the row.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_an_empty_link_through_the_row_text_laid_over_it() {
+    let address = serve(rows(&[""]));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Select flight 0" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("picked 0"), "{}", read.output);
+    })
+    .await;
+}
+
+/// What lies over such a row and is not its text is still a cover: a tooltip,
+/// words with a handler, another control, a dialog, a layer pinned to the
+/// window inside the row, and a banner over the page.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_still_refuses_an_empty_link_under_what_is_not_its_row_text() {
+    let over = "position:absolute;left:0;top:0;width:100%;height:100%;background:#fff";
+    let address = serve(rows(&[
+        &format!(r#"<div role="tooltip" style="{over}">Layover tooltip</div>"#),
+        &format!(r#"<span onclick="event.stopPropagation()" style="{over}">Price insights</span>"#),
+        &format!(r#"<button style="{over}">Track prices</button>"#),
+        &format!(r#"<div role="dialog" style="{over}">Sign in to book</div>"#),
+        r#"<div style="position:fixed;left:0;top:296px;width:700px;height:74px;background:#fff">Pinned notice</div>"#,
+        r#"</li></ul><div style="position:absolute;left:0;top:370px;width:700px;height:74px;background:#fff">We use cookies</div><ul><li>"#,
+    ]));
+    on_page(address, async |session, _| {
+        let covers = [
+            "Layover tooltip",
+            "Price insights",
+            "Track prices",
+            "Sign in to book",
+            "Pinned notice",
+            "We use cookies",
+        ];
+        for (row, cover) in covers.iter().enumerate() {
+            let clicked = session.execute("click", json!({ "ref": format!("Select flight {row}") })).await;
+            let told = format!("{cover}\"; clear it first — click it, press Escape or scroll");
+            assert!(
+                !clicked.ok
+                    && clicked.output.contains("element is covered by")
+                    && clicked.output.contains(&told),
+                "{cover}: {}",
+                clicked.output
+            );
+        }
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("nothing picked"), "{}", read.output);
+    })
+    .await;
+}
+
+/// Rows 74 px high, each an empty link under its text and beside a button,
+/// with `extra` markup set last in its row.
+fn rows(extras: &[&str]) -> String {
+    let rows: String = extras
+        .iter()
+        .enumerate()
+        .map(|(row, extra)| {
+            format!(
+                r#"<li onclick="out.textContent='picked {row}'">
+                <div role="link" tabindex="0" aria-label="Select flight {row}"></div>
+                <span>KUL 18 hr 55 min</span><span>-17% emissions</span>
+                <button aria-label="Flight details {row}" onclick="event.stopPropagation()">v</button>{extra}</li>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <style>body,ul{{margin:0;padding:0}} li{{position:relative;display:flex;width:700px;height:74px;list-style:none}}
+        [role=link]{{position:absolute;inset:0}} span{{position:relative;flex:1}} button{{position:relative;width:20px}}</style>
+        <ul>{rows}</ul><p id="out">nothing picked</p>"#
+    )
+}

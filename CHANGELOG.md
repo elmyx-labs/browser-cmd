@@ -20,6 +20,10 @@
 - An action by ref no longer fails with "document changed during capture" because a frame of the page
   attached or loaded while it was aiming (a game in a frame, right after `navigate`): it aims once more when
   the ref's own document still stands, and never after the press.
+- A control that is an empty box under its own row's text (a Google Flights result, a `div role="link"` laid
+  under the row) is clicked through that text instead of being refused as covered by it. A tooltip, a
+  dialog, another control, words with a handler of their own or a layer pinned to the window over it is
+  a cover as before.
 
 ## 0.2.0
 
