@@ -559,3 +559,77 @@ fn rows(extras: &[&str]) -> String {
         <ul>{rows}</ul><p id="out">nothing picked</p>"#
     )
 }
+
+/// What is under the point has no box of its own: the host of a closed
+/// shadow root drawn as `display: contents` around the button, and a bare
+/// node whose pseudo-element paints a slider's thumb over the slider.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_a_control_under_a_node_with_no_box() {
+    let address = serve(boxless("", ""));
+    on_page(address, async |session, _| {
+        for name in ["Not now, thanks", "Max."] {
+            let clicked = session.execute("click", json!({ "ref": name })).await;
+            assert!(clicked.ok, "{name}: {}", clicked.output);
+        }
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("dismissed slid"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A cover is still one when a boxless node or a closed shadow root is in
+/// the way of seeing it: a layer inside the shadow root, a layer of the
+/// document over it, and a bare node of the page whose pseudo-element is a
+/// backdrop.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_still_refuses_a_control_under_a_cover_painted_by_a_node_with_no_box() {
+    let layer = "position:fixed;left:0;top:0;width:400px;height:100px";
+    let backdrop = r#"<style>#veil{position:fixed;left:0;top:0;width:0;height:0}
+        #veil::after{content:'';position:fixed;left:0;top:0;width:400px;height:300px}</style><div id="veil"></div>"#;
+    for (inside, outside, told) in [
+        (
+            format!(r#"<div style="{layer}">Subscribe first</div>"#),
+            String::new(),
+            r#"is covered by "Subscribe first";"#,
+        ),
+        (
+            String::new(),
+            format!(r#"<div style="{layer}">We use cookies</div>"#),
+            r#"is covered by "We use cookies";"#,
+        ),
+        (
+            String::new(),
+            backdrop.to_owned(),
+            "is covered by a div with no words on it, 0x0 with its middle at 0,0;",
+        ),
+    ] {
+        on_page(serve(boxless(&inside, &outside)), async |session, _| {
+            let clicked = session.execute("click", json!({ "ref": "Not now, thanks" })).await;
+            assert!(!clicked.ok && clicked.output.contains(told), "{told}: {}", clicked.output);
+        })
+        .await;
+    }
+}
+
+/// A button in a closed shadow root whose host has no box, and two sliders
+/// laid over each other with the thumb painted by the pseudo-element of an
+/// empty node; `inside` goes into the shadow root and `outside` into the page.
+fn boxless(inside: &str, outside: &str) -> String {
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <style>body{{margin:0}} x-pop{{display:contents}} #price{{position:relative;width:300px;height:20px;margin-top:40px}}
+        #price input{{position:absolute;left:0;top:0;width:300px;height:20px;margin:0}}
+        #thumb{{position:absolute;left:0;top:0}} #thumb::after{{content:'';position:absolute;left:0;top:0;width:300px;height:20px}}</style>
+        <x-pop></x-pop>
+        <div id="price"><input type="range" aria-label="Min."><input type="range" aria-label="Max."><div id="thumb"></div></div>
+        <p id="out"></p>{outside}
+        <script>
+        const root = document.querySelector('x-pop').attachShadow({{ mode: 'closed' }});
+        root.innerHTML = `<button>Not now, thanks</button>{inside}`;
+        root.querySelector('button').onclick = () => out.textContent += 'dismissed ';
+        document.querySelector('#price').onclick = () => out.textContent += 'slid';
+        </script>"#
+    )
+}
