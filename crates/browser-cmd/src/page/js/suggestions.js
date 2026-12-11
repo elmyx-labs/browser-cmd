@@ -1,6 +1,7 @@
 function (phase, words) {
-  // Called on a field. 'start', before typing: watch the page and remember what
-  // is already on it. 'look', after: the suggestions now shown under the field.
+  // 'start', called on the field named, before typing: watch the page and
+  // remember what is already on it. 'look', called on the field that took the
+  // text, after: the suggestions now shown under it.
   const OPTIONS = 20;
   const OPTION_CHARS = 200;
   // Lists of suggestion widgets that give their options no role.
@@ -71,6 +72,7 @@ function (phase, words) {
     return { words: words.map(norm), datalist: listed || null };
   }
   const c = g.__choose;
+  c.field = field;
   if (c.typed === undefined) {
     c.typed = now;
     c.hidden = [...c.scope.querySelectorAll('input[type=hidden]')].map((e) => [e, e.value]);

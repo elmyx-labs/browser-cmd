@@ -61,6 +61,7 @@ pub(crate) async fn navigate(session: &mut Session, args: Value) -> Result<Strin
 }
 
 pub(crate) async fn go(session: &mut Session, tab: &Tab, url: &str) -> Result<()> {
+    session.book.unanswered = None;
     for attempt in 0..=1 {
         session.document.forget();
         let wait = session.settings().waits.navigate;
@@ -69,6 +70,7 @@ pub(crate) async fn go(session: &mut Session, tab: &Tab, url: &str) -> Result<()
             Landing::Failed(reason) => reason,
             Landing::NoAnswer => {
                 session.book.mark(&tab.target, TabStatus::Failed("timeout".into()));
+                session.book.unanswered = Some(url.into());
                 return Err(Error::Tool(format!(
                     "{url} did not start answering within {} s, so loading was stopped; try it once more, then \
                      another source",

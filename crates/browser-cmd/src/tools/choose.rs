@@ -57,17 +57,20 @@ pub(crate) async fn choose(session: &mut Session, args: Value) -> Result<String>
             unsure(reference, wanted, &names, listed.len())
         })?;
         let text = &listed[index].text;
-        if let Some(now) = enter(session, &tab, reference, text).await? {
+        if let Some(now) = enter(session, &tab, reference, text).await?.1 {
             return Err(Error::Tool(format!("typed {text:?} into {reference}, but it reads {now:?}")));
         }
         let did = format!("Chose {text:?} in {reference} from its list of {}", listed.len());
         return after(session, &tab, &did).await;
     }
     // A key dropped while the page was busy is a different word to search for.
-    if enter(session, &tab, reference, &args.text).await?.is_some() {
-        enter(session, &tab, reference, &args.text).await?;
+    let mut typed = enter(session, &tab, reference, &args.text).await?;
+    if typed.1.is_some() {
+        typed = enter(session, &tab, reference, &args.text).await?;
     }
-    let options = suggestions(session, &tab, node, &args.text, &words).await?;
+    // The list is the one of the field that took the text, which a combobox
+    // that opens a dialog to type in is not.
+    let options = suggestions(session, &tab, typed.0, &args.text, &words).await?;
     if options.is_empty() {
         let limit = session.settings().limits.new_text;
         let said =
