@@ -24,10 +24,9 @@
   under the row) is clicked through that text instead of being refused as covered by it. A tooltip, a
   dialog, another control, words with a handler of their own or a layer pinned to the window over it is
   a cover as before.
-- A control is no longer refused as covered by a node "0x0": a button inside a closed shadow root whose host
-  has no box (a newsletter pop-up), and a slider under an empty node whose pseudo-element paints its thumb
-  (Booking's price slider). A layer inside the shadow root, or a boxless node of the page itself whose
-  pseudo-element is a backdrop, is a cover as before.
+- A button inside a closed shadow root whose host has no box (a newsletter pop-up) is no longer refused as
+  covered by a node "0x0". A layer inside the shadow root is a cover as before, and so is an empty node
+  whose pseudo-element paints over a control (a backdrop, the thumb over Booking's price slider).
 
 ## 0.2.0
 

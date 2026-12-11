@@ -560,54 +560,56 @@ fn rows(extras: &[&str]) -> String {
     )
 }
 
-/// What is under the point has no box of its own: the host of a closed
-/// shadow root drawn as `display: contents` around the button, and a bare
-/// node whose pseudo-element paints a slider's thumb over the slider.
+/// The host of a closed shadow root drawn as `display: contents` around a
+/// button is what the document finds under the point, and has no box: the
+/// button's own root says the point is over the button.
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
-async fn real_chrome_clicks_a_control_under_a_node_with_no_box() {
+async fn real_chrome_clicks_a_button_in_a_closed_shadow_root_whose_host_has_no_box() {
     let address = serve(boxless("", ""));
     on_page(address, async |session, _| {
-        for name in ["Not now, thanks", "Max."] {
-            let clicked = session.execute("click", json!({ "ref": name })).await;
-            assert!(clicked.ok, "{name}: {}", clicked.output);
-        }
+        let clicked = session.execute("click", json!({ "ref": "Not now, thanks" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
         let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
-        assert!(read.output.contains("dismissed slid"), "{}", read.output);
+        assert!(read.output.contains("dismissed"), "{}", read.output);
     })
     .await;
 }
 
-/// A cover is still one when a boxless node or a closed shadow root is in
-/// the way of seeing it: a layer inside the shadow root, a layer of the
-/// document over it, and a bare node of the page whose pseudo-element is a
-/// backdrop.
+/// A cover is still one when a closed shadow root or a node with no box is
+/// in the way of seeing it: a layer inside the shadow root, a layer of the
+/// document over it, a bare node whose pseudo-element is a backdrop, and a
+/// bare node whose pseudo-element paints a slider's thumb over the slider —
+/// a click there would set the slider wherever it fell.
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
 async fn real_chrome_still_refuses_a_control_under_a_cover_painted_by_a_node_with_no_box() {
     let layer = "position:fixed;left:0;top:0;width:400px;height:100px";
     let backdrop = r#"<style>#veil{position:fixed;left:0;top:0;width:0;height:0}
         #veil::after{content:'';position:fixed;left:0;top:0;width:400px;height:300px}</style><div id="veil"></div>"#;
-    for (inside, outside, told) in [
+    let bare = "is covered by a div with no words on it, 0x0 with its middle at 0,";
+    let button = "Not now, thanks";
+    for (inside, outside, name, told) in [
         (
             format!(r#"<div style="{layer}">Subscribe first</div>"#),
             String::new(),
+            button,
             r#"is covered by "Subscribe first";"#,
         ),
         (
             String::new(),
             format!(r#"<div style="{layer}">We use cookies</div>"#),
+            button,
             r#"is covered by "We use cookies";"#,
         ),
-        (
-            String::new(),
-            backdrop.to_owned(),
-            "is covered by a div with no words on it, 0x0 with its middle at 0,0;",
-        ),
+        (String::new(), backdrop.to_owned(), button, bare),
+        (String::new(), String::new(), "Max.", bare),
     ] {
         on_page(serve(boxless(&inside, &outside)), async |session, _| {
-            let clicked = session.execute("click", json!({ "ref": "Not now, thanks" })).await;
-            assert!(!clicked.ok && clicked.output.contains(told), "{told}: {}", clicked.output);
+            let clicked = session.execute("click", json!({ "ref": name })).await;
+            assert!(!clicked.ok && clicked.output.contains(told), "{name}, {told}: {}", clicked.output);
+            let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+            assert!(!read.output.contains("slid") && !read.output.contains("dismissed"), "{}", read.output);
         })
         .await;
     }

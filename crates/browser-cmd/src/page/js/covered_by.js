@@ -22,14 +22,6 @@ function(x, y) {
     const holds = (outer) => { for (let e = this; e; e = e.parentNode || e.host) if (e === outer) return true; };
     if (hit && !hit.contains(this) && holds(hit)) hit = this.getRootNode().elementFromPoint(x, y) || hit;
     if (!hit || hit === this || this.contains(hit) || hit.contains(this)) return null;
-    // A node with no box of its own is there by what its pseudo-element paints,
-    // a slider's thumb say: it is judged by the nearest ancestor that has a
-    // box, and the page itself is no control's box.
-    const area = (e) => e.getBoundingClientRect().width * e.getBoundingClientRect().height;
-    let boxed = hit;
-    while (boxed && !area(boxed)) boxed = boxed.parentElement;
-    const page = [document.body, document.documentElement].includes(boxed);
-    if (boxed && boxed !== hit && !page && boxed.contains(this)) return null;
     // Part of the target itself: text inside its label, or a floating label,
     // placeholder or twin input sharing a wrapper with no other control. The
     // page's body is no control's wrapper.
