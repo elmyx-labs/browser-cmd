@@ -14,8 +14,9 @@
   It was refused with "browser navigation accepts only http and https, not about".
 - `type` and `choose` put the text into the field that took the focus when the named combobox, searchbox or
   textbox was clicked: the field of a dialog it opens (Google Flights' "Where from?"), the input it reveals
-  or wraps (Google Maps). `choose` picks from that field's list. They were refused with "the keys did not
-  reach it" or "not an input"; anything else that takes no text is refused as before, without a click.
+  or wraps (Google Maps). `choose` picks from that field's list once it answers what was typed, not from the
+  list the dialog opened with. They were refused with "the keys did not reach it" or "not an input";
+  anything else that takes no text is refused as before, without a click.
 - A name the page writes with non-breaking or narrow spaces ("36 mo." with U+00A0 in it) is found when typed
   with ordinary ones: by `click`, `type` and the other actions that take a name, by `select` for an option
   and by `scroll TEXT`.

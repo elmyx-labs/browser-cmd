@@ -1,7 +1,9 @@
 function (phase, words) {
   // 'start', called on the field named, before typing: watch the page and
-  // remember what is already on it. 'look', called on the field that took the
-  // text, after: the suggestions now shown under it.
+  // remember what is already on it. 'moved', called on another field that took
+  // the focus, before typing: the list it opened with is what is already there.
+  // 'look', called on the field that took the text, after: the suggestions now
+  // shown under it.
   const OPTIONS = 20;
   const OPTION_CHARS = 200;
   // Lists of suggestion widgets that give their options no role.
@@ -72,6 +74,10 @@ function (phase, words) {
     return { words: words.map(norm), datalist: listed || null };
   }
   const c = g.__choose;
+  if (phase === 'moved') {
+    if (c) c.baseline = find().map(textOf).join('\n');
+    return null;
+  }
   c.field = field;
   if (c.typed === undefined) {
     c.typed = now;
