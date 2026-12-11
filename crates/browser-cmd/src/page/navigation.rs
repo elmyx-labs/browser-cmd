@@ -16,19 +16,47 @@ pub(crate) enum Landing {
     NoAnswer,
 }
 
+/// How long a navigation is left alone before a worker that stopped under it
+/// and did not start again is taken as why it has no answer.
+const STRANDED: Duration = Duration::from_secs(1);
+
 pub(crate) async fn navigate(tab: &Tab, url: &str, wait: Duration) -> Result<Landing> {
-    let navigating = tab.call("Page.navigate", json!({ "url": url }));
-    let Ok(answer) = tokio::time::timeout(wait, navigating).await else {
-        // A site that never starts answering holds the tab until the network
-        // gives up, minutes later: past the wait the load is stopped, so the
-        // tab stays usable.
-        let _ = tab.send("Page.stopLoading", json!({}));
-        return Ok(Landing::NoAnswer);
-    };
-    Ok(match answer?["errorText"].as_str() {
-        Some(reason) => Landing::Failed(reason.to_owned()),
-        None => Landing::Committed,
-    })
+    let deadline = tokio::time::Instant::now() + wait;
+    for again in [true, false] {
+        let asked = std::time::Instant::now();
+        let navigating = tab.call("Page.navigate", json!({ "url": url }));
+        tokio::pin!(navigating);
+        let answer = loop {
+            tokio::select! {
+                answer = &mut navigating => break Some(answer),
+                () = tokio::time::sleep_until(deadline) => break None,
+                // A site's service worker retired while the request was on its
+                // way to it never answers that request; the same address asked
+                // again goes to the worker that took its place.
+                () = tokio::time::sleep(STRANDED), if again => {
+                    if tab.cdp.events().stopped.is_some_and(|at| at >= asked) {
+                        break None;
+                    }
+                }
+            }
+        };
+        match answer {
+            Some(answer) => {
+                return Ok(match answer?["errorText"].as_str() {
+                    Some(reason) => Landing::Failed(reason.to_owned()),
+                    None => Landing::Committed,
+                });
+            }
+            // A site that never starts answering holds the tab until the
+            // network gives up, minutes later: the load is stopped, so the
+            // tab stays usable.
+            None => drop(tab.send("Page.stopLoading", json!({}))),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    Ok(Landing::NoAnswer)
 }
 
 /// Go `step` entries back or forward; false when there is no entry there.
