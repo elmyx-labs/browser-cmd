@@ -407,3 +407,31 @@ async fn a_shorter_committed_label_must_be_more_than_the_unchanged_query() {
         .await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn empty_rows_do_not_shift_the_suggestion_that_is_clicked() {
+    let addr = serve(
+        "<!doctype html><meta charset=utf-8><title>Pickup</title>
+        <input role=combobox aria-label=City id=q aria-controls=lb>
+        <ul role=listbox id=lb hidden>
+          <li role=option style='height:24px'>—</li>
+          <li role=option>London Gatwick (LGW) United Kingdom</li>
+        </ul><output id=picked></output>
+        <script>
+        q.oninput = () => lb.hidden=false;
+        lb.onclick = e => {
+            picked.textContent=e.target.textContent;
+            q.value=e.target===lb.lastElementChild ? 'London Gatwick (LGW)' : 'Wrong';
+            lb.hidden=true;
+        };
+        </script>"
+            .into(),
+    );
+    on_page(addr, async |session, _| {
+        let result = session.execute("choose", json!({"ref":"City","text":"London Gatwick"})).await;
+        let picked = value(session, "picked.textContent").await;
+        assert!(picked.contains("LGW") && result.ok, "{picked}: {}", result.output);
+    })
+    .await;
+}

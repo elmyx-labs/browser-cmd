@@ -155,7 +155,7 @@ async fn suggestions(
             && seen["quiet"].as_f64().is_some_and(|quiet| quiet >= QUIET_MS)
             || typed.elapsed() >= ARRIVE
         {
-            return Ok(options.into_iter().filter(|option| !option.key.is_empty()).collect());
+            return Ok(options);
         }
         if options.is_empty()
             && !nudged
@@ -194,7 +194,7 @@ async fn pick(
     }
     let wait = if did == "clicked" { COMMIT_WAIT } else { Duration::ZERO };
     let mut seen = taken(session, tab, node, index, key, wait).await?;
-    if !seen["how"].is_null() || seen["focused"] != true {
+    if !seen["how"].is_null() || seen["focused"] != true || seen["open"] != true {
         return Ok((seen, did));
     }
     for _ in 0..=count {
@@ -244,7 +244,6 @@ fn sure(options: &[Suggestion], query: &str) -> std::result::Result<usize, Vec<u
         .collect();
     ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
     match ranked.as_slice() {
-        [(100, index), ..] => Ok(*index),
         [(best, index), rest @ ..] if *best >= SURE && rest.first().is_none_or(|next| next.0 < *best) => {
             Ok(*index)
         }
@@ -319,6 +318,7 @@ mod tests {
 
     #[test]
     fn one_sure_match_is_picked_and_a_tie_or_a_guess_is_asked_about() {
+        assert_eq!(sure(&options(&["paris", "paris"]), "paris"), Err(vec![0, 1]));
         let places = options(&["raleigh nc usa", "raleigh ms usa", "raleigh hills or usa"]);
         assert_eq!(sure(&places, "raleigh ms"), Ok(1));
         assert_eq!(sure(&places, "raleigh ms usa"), Ok(1));

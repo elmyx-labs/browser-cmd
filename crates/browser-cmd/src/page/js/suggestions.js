@@ -85,11 +85,17 @@ function (phase, words) {
     c.hidden = [...c.scope.querySelectorAll('input[type=hidden]')].map((e) => [e, e.value]);
   }
   c.query = norm(typeof field.value === 'string' ? field.value : field.innerText);
-  c.options = find().slice(0, OPTIONS);
-  c.list = c.options.length ? c.options[0].closest('[role=listbox],[role=menu]') || c.options[0].parentElement : null;
-  const options = c.options.map((e) => {
+  // Filter the node and its name together. The index used for clicking and
+  // for naming a ref must still point at that node after skipping decorators.
+  c.options = [];
+  const options = [];
+  for (const e of find().slice(0, OPTIONS)) {
     const text = textOf(e).slice(0, OPTION_CHARS);
-    return { text, key: norm(text), disabled: e.getAttribute('aria-disabled') === 'true' || e.matches('[disabled]') };
-  });
+    const key = norm(text);
+    if (!key) continue;
+    c.options.push(e);
+    options.push({ text, key, disabled: e.getAttribute('aria-disabled') === 'true' || e.matches('[disabled]') });
+  }
+  c.list = c.options.length ? c.options[0].closest('[role=listbox],[role=menu]') || c.options[0].parentElement : null;
   return { options, quiet: now - c.last, fresh: c.last > c.typed || options.map((o) => o.text).join('\n') !== c.baseline };
 }
