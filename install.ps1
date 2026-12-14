@@ -27,9 +27,13 @@ try {
     Expand-Archive "$tmp\$asset" -DestinationPath $tmp
     $unpacked = "$tmp\browser-cmd-$target"
 
+    $skill = "$unpacked\skills\browser-cmd\SKILL.md"
+    if (-not $NoSkills -and -not (Test-Path -LiteralPath $skill -PathType Leaf)) { throw "missing skill in $asset" }
+    $build = & "$unpacked\browser-cmd.exe" --version
+    if ($LASTEXITCODE -ne 0) { throw "could not run browser-cmd from $asset" }
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     Copy-Item "$unpacked\browser-cmd.exe" "$binDir\browser-cmd.exe" -Force
-    Write-Host "Installed $(& "$binDir\browser-cmd.exe" --version) to $binDir"
+    Write-Host "Installed $build to $binDir"
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (($userPath -split ';') -notcontains $binDir) {
         [Environment]::SetEnvironmentVariable('Path', "$binDir;$userPath", 'User')
@@ -41,7 +45,6 @@ try {
     # in ~\.hermes\skills, the others in ~\.agents\skills. An agent whose directory is absent is not
     # installed here.
     if (-not $NoSkills) {
-        $skill = "$unpacked\skills\browser-cmd\SKILL.md"
         $installed = @()
         if (Test-Path "$HOME\.claude") {
             Put-Skill $skill "$HOME\.claude\skills\browser-cmd"

@@ -87,9 +87,18 @@ expected=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$tmp/SHA256SUMS")
 
 tar -xzf "$tmp/$asset" -C "$tmp"
 unpacked=$tmp/browser-cmd-$target
-put "$unpacked/browser-cmd" "$BIN_DIR" browser-cmd
-chmod 755 "$BIN_DIR/browser-cmd"
-echo "Installed $("$BIN_DIR/browser-cmd" --version) to $BIN_DIR"
+# Probe beside the destination (the system temporary directory can be noexec)
+# before replacing a working installation.
+skill=$unpacked/skills/browser-cmd/SKILL.md
+[ "$skills" = 0 ] || [ -s "$skill" ] || fail "missing skill in $asset"
+mkdir -p "$BIN_DIR"
+candidate=$(mktemp "$BIN_DIR/.browser-cmd.XXXXXX")
+trap 'rm -rf "$tmp"; rm -f "$candidate"' EXIT
+cp "$unpacked/browser-cmd" "$candidate"
+chmod 755 "$candidate"
+build=$("$candidate" --version) || fail "could not run browser-cmd from $asset"
+mv -f "$candidate" "$BIN_DIR/browser-cmd"
+echo "Installed $build to $BIN_DIR"
 case :$PATH: in
 *:"$BIN_DIR":*) ;;
 *) echo "Add $BIN_DIR to your PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;
@@ -99,7 +108,6 @@ esac
 # in ~/.hermes/skills, the others in ~/.agents/skills. An agent whose directory is absent is not
 # installed here.
 if [ $skills = 1 ]; then
-	skill=$unpacked/skills/browser-cmd/SKILL.md
 	installed=
 	if [ -d "$HOME/.claude" ]; then
 		put "$skill" "$HOME/.claude/skills/browser-cmd" SKILL.md
