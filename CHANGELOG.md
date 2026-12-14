@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `browser-cmd --session NAME COMMAND` selects a session for one command or batch.
+
 - When a name fits several controls, the refusal keeps their refs even when a text search also
   finds multiple matches. If a scroll text search misses a panel name followed by a direction
   and a distance, it suggests the wheel command for the unique matching ref.

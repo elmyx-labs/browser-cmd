@@ -90,8 +90,8 @@ pub(crate) async fn stop(address: &str, limits: &Limits) -> Result<()> {
 /// project drives its own tab on the shared daemon from any of its
 /// directories. `BROWSER_CMD_SESSION` names one instead, for two callers in
 /// one workspace that must not share a tab.
-fn session_id() -> String {
-    let id = match crate::env::var("SESSION") {
+fn session_id(name: Option<String>) -> String {
+    let id = match name {
         Some(named) => format!("cli-{named}"),
         None => workspace_session(&std::env::current_dir().unwrap_or_default()),
     };
@@ -122,11 +122,15 @@ impl Daemon {
         let isolated = crate::env::flag("ISOLATED")?.unwrap_or(false);
         Ok(Self {
             address,
-            session: session_id(),
+            session: session_id(crate::env::var("SESSION")),
             isolated,
             limits: Limits::from_env()?,
             token: http::token()?,
         })
+    }
+
+    pub(crate) fn name_session(&mut self, name: &str) {
+        self.session = session_id(Some(name.to_owned()));
     }
 
     pub(crate) fn address(&self) -> &str {

@@ -8,14 +8,21 @@ use tokio::net::TcpListener;
 #[tokio::main(flavor = "current_thread")]
 pub async fn run() -> i32 {
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
+    let session = take_session(&mut argv);
     let json = report::asked(&mut argv);
     let mut report = Report::new(*json.as_ref().unwrap_or(&false));
     // An output flag before the command is as good as one after it.
     let flags = argv.iter().take_while(|arg| matches!(arg.as_str(), "--brief" | "--raw")).count();
     argv.rotate_left(flags);
-    let done = match json {
-        Ok(_) => tokio::task::LocalSet::new().run_until(answer(&argv, &mut report)).await,
-        Err(error) => Err(error),
+    let done = match (json, session) {
+        (Err(error), _) => Err(error),
+        (_, Err(error)) => {
+            report.fail("bad-arguments", &error);
+            Err(error)
+        }
+        (_, Ok(session)) => {
+            tokio::task::LocalSet::new().run_until(answer(&argv, &mut report, session.as_deref())).await
+        }
     };
     let named = argv.first().map_or("help", |name| name.trim_start_matches('-'));
     if let Some(object) = report.finish(named, &done) {
@@ -30,7 +37,29 @@ pub async fn run() -> i32 {
     }
 }
 
-async fn answer(argv: &[String], report: &mut Report) -> Result<()> {
+/// Only a prefix selects a session. A word after the command may be literal
+/// input or a label, including the word `--session` itself.
+fn take_session(argv: &mut Vec<String>) -> Result<Option<String>> {
+    let output = |s: &&String| matches!(s.as_str(), "--json" | "--brief" | "--raw");
+    let at = argv.iter().take_while(output).count();
+    if argv.get(at).is_none_or(|word| word != "--session") {
+        return Ok(None);
+    }
+    let Some(name) = argv.get(at + 1).filter(|name| {
+        !name.starts_with('-') && !name.is_empty() && name.bytes().all(|b| b.is_ascii_graphic())
+    }) else {
+        return Err(Error::Config("--session needs a name in visible ASCII before the command".into()));
+    };
+    let name = name.clone();
+    argv.drain(at..at + 2);
+    let command = argv.iter().find(|word| !output(word)).map(String::as_str);
+    if matches!(command, None | Some("--session" | "stop" | "restart" | "--serve")) {
+        return Err(Error::Config("use --session NAME before a browser command or batch".into()));
+    }
+    Ok(Some(name))
+}
+
+async fn answer(argv: &[String], report: &mut Report, session: Option<&str>) -> Result<()> {
     if argv == ["--version"] {
         report.set("version", http::BUILD);
         report.say(&format!("browser-cmd {}", http::BUILD));
@@ -46,7 +75,7 @@ async fn answer(argv: &[String], report: &mut Report) -> Result<()> {
         return Ok(());
     }
     match argv.first().is_some_and(|arg| command::is_command(arg)) {
-        true => cli::run(argv, report).await,
+        true => cli::run(argv, report, session).await,
         false => daemon(argv, report).await,
     }
 }

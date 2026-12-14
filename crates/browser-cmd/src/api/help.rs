@@ -54,6 +54,8 @@ Commands. Each prints the page state afterwards — after an action on the same
 document, only what changed — and a @ref from one command resolves in the next.
 --brief (or BROWSER_CMD_BRIEF=1) prints one line for an action that worked.
 --json before the command (or BROWSER_CMD_JSON=1) prints one JSON object.
+--session NAME before the command or batch overrides BROWSER_CMD_SESSION.
+Sessions share cookies unless BROWSER_CMD_ISOLATED=1.
 Arguments are words where the shape is obvious, and key=value otherwise; a lone
 '{json}' is passed through whole.
 ";

@@ -27,18 +27,21 @@ fn local_time() -> Option<String> {
     Some(format!("{} ({zone})", String::from_utf8(date.stdout).ok()?.trim()))
 }
 
-pub async fn run(argv: &[String], report: &mut Report) -> Result<()> {
+pub async fn run(argv: &[String], report: &mut Report, session: Option<&str>) -> Result<()> {
     crate::env::check()?;
     let (name, rest) = argv.split_first().ok_or_else(|| Error::Config("no command".into()))?;
     match name.as_str() {
-        "batch" => return batch(report).await,
+        "batch" => return batch(report, session).await,
+        "stop" | "restart" if session.is_some() => {
+            return Err(Error::Config("daemon commands apply to all sessions".into()));
+        }
         "restart" => return restart(report).await,
         "stop" => return stop(report).await,
         "doctor" => return crate::api::doctor::run(report).await,
         "back" | "forward" => {
             let argv: Vec<String> =
                 ["navigate".into(), name.clone()].into_iter().chain(rest.to_vec()).collect();
-            return Box::pin(run(&argv, report)).await;
+            return Box::pin(run(&argv, report, session)).await;
         }
         _ => {}
     }
@@ -72,11 +75,14 @@ pub async fn run(argv: &[String], report: &mut Report) -> Result<()> {
     let arguments = command.arguments(&rest).inspect_err(|error| report.fail("bad-arguments", error))?;
     mark_used();
     // But for a setting that does not parse, no daemon answering is why it failed.
-    let daemon = Daemon::connect(&std::env::current_exe()?).await.inspect_err(|error| {
+    let mut daemon = Daemon::connect(&std::env::current_exe()?).await.inspect_err(|error| {
         if error.kind() != "config" {
             report.fail("daemon-unreachable", error);
         }
     })?;
+    if let Some(name) = session {
+        daemon.name_session(name);
+    }
     // Said at once, before the wait, of every command that opens the browser:
     // the person may not be looking at Chrome.
     if crate::api::http::mine()
@@ -159,7 +165,7 @@ async fn stop(report: &mut Report) -> Result<()> {
 /// says one line, the last says all it would alone, and the first to fail
 /// stops the rest with its whole answer — the page as it stood at the failure —
 /// and a ledger of the lines done and the lines not run.
-async fn batch(report: &mut Report) -> Result<()> {
+async fn batch(report: &mut Report, session: Option<&str>) -> Result<()> {
     let script = std::io::read_to_string(std::io::stdin())?;
     let lines: Vec<&str> =
         script.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
@@ -177,7 +183,7 @@ async fn batch(report: &mut Report) -> Result<()> {
         let mut step = report.step();
         let ran = match argv.first().is_some_and(|name| name == "batch") {
             true => Err(Error::Config("a batch cannot hold another batch".into())),
-            false => Box::pin(run(&argv, &mut step)).await,
+            false => Box::pin(run(&argv, &mut step, session)).await,
         };
         report.result(step.finish(&argv[0], &ran));
         if let Err(error) = ran {

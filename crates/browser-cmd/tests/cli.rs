@@ -613,3 +613,72 @@ fn a_command_on_a_persons_chrome_says_at_once_that_it_waits_for_allow_and_asks_o
     assert_eq!(asked.lock().unwrap().len(), 1, "a second command made Chrome ask again");
     stop_owned_daemon(&addr);
 }
+
+#[test]
+fn session_prefix_overrides_environment_but_never_steals_text_or_stops_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = daemon_address();
+    let run = |args: &[&str], isolated: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("BROWSER_CMD_ADDR", &addr)
+            .env("BROWSER_CMD_NO_TRACE", "1")
+            .env("BROWSER_CMD_SESSION", "first")
+            .env("BROWSER_CMD_ISOLATED", isolated)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(run(&["--session", "first", "console"], "1").contains("No active tab"));
+    assert!(run(&["--json", "console"], "0").contains("session-mismatch"));
+    assert!(run(&["--json", "--session", "second", "console"], "0").contains("No active tab"));
+    assert!(run(&["--session", "second", "--json", "console"], "1").contains("session-mismatch"));
+    let batch =
+        cli_with(dir.path(), &addr, dir.path(), &["--session", "first", "--json", "batch"], "console\n");
+    assert!(batch.0.contains("session-mismatch"), "{}", batch.0);
+    for args in [
+        vec!["--session"],
+        vec!["--session", "\n", "console"],
+        vec!["--session", "a\rb", "console"],
+        vec!["--session", "first", "stop"],
+        vec!["--session", "first", "restart"],
+        vec!["--session", "first", "--session", "second", "console"],
+    ] {
+        let (ok, obj, _) = object(&[&["--json"][..], &args].concat(), &[], "");
+        assert!(!ok && obj["error"]["code"] == "bad-arguments", "{obj}");
+    }
+    let (_, literal, _) = object(&["--json", "type", "--session"], &[], "");
+    assert_eq!(literal["error"]["code"], "daemon-unreachable");
+    stop_owned_daemon(&addr);
+}
+
+#[test]
+#[ignore = "requires installed Chrome; run with --ignored"]
+fn named_sessions_keep_their_own_refs_across_batches() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = daemon_address();
+    let page = serve(
+        "<!doctype html><title>Pickup</title><button onclick='this.textContent=\"Done\"'>Start</button><input aria-label='Note'>",
+    );
+    let run = |args: &[&str], input: &str| cli_with(dir.path(), &addr, dir.path(), args, input).0;
+    let url = format!("http://{page}");
+    let opened = run(&["--session", "first", "navigate", &url], "");
+    let first = opened.split_whitespace().find(|w| w.starts_with("@e")).unwrap();
+    assert!(run(&["--session", "second", "navigate", &url], "").contains("Start"));
+    let batch = run(
+        &["--json", "--session", "first", "batch"],
+        &format!("click {first}\ntype Note --session\nsnapshot full\n"),
+    );
+    let snapshot = run(&["--session", "second", "snapshot", "full"], "");
+    run(&["stop"], "");
+    let results: serde_json::Value = serde_json::from_str(&batch).unwrap();
+    assert_eq!(results["ok"], true, "{batch}");
+    let text = results["results"][2]["output"].as_str().unwrap();
+    assert!(text.contains("Done") && text.contains("--session"), "{text}");
+    assert!(
+        snapshot.contains("Start") && !snapshot.contains("Done") && !snapshot.contains("--session"),
+        "{snapshot}"
+    );
+}

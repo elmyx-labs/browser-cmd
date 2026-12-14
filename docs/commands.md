@@ -18,12 +18,16 @@ browser-cmd --serve [ADDR]       run the daemon in the foreground (default: 127.
 browser-cmd --help               the command catalogue
 browser-cmd <command> --help     one command's syntax
 browser-cmd --version            the version, and the commit it was built from
+browser-cmd --session NAME …     use a named session for this command or batch
 browser-cmd --json …             one JSON object on stdout instead of the text, for a program
 ```
 
 The first command starts the daemon in the background when nothing answers at `BROWSER_CMD_ADDR`. The
 daemon holds one Chrome and one session per caller: by default one per workspace (the git work tree
-around the working directory), or the one named by `BROWSER_CMD_SESSION`. Sessions share the browser's
+around the working directory), or the one named by `BROWSER_CMD_SESSION`. Use `browser-cmd --session first navigate URL`
+to override that name for one command or `browser-cmd --session first batch` for the whole batch.
+Use visible ASCII without spaces or a leading dash. Stop and restart apply to the daemon as a whole.
+Sessions share the browser's
 cookies unless `BROWSER_CMD_ISOLATED=1` gives one
 [cookies of its own](configuration.md#a-session-with-cookies-of-its-own).
 
