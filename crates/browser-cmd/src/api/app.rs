@@ -51,7 +51,7 @@ async fn answer(argv: &[String], report: &mut Report) -> Result<()> {
     }
 }
 
-/// A command as `--help --json` lists it.
+/// A command as `--json --help` lists it.
 fn described(command: &command::Command) -> serde_json::Value {
     serde_json::json!({ "name": command.name, "usage": command.usage, "about": command.about })
 }

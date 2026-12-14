@@ -51,8 +51,9 @@ public issues. Include the version (`browser-cmd --version`), the platform and t
 - **`upload`** only hands a page files inside the workspace; absolute paths and `..` that leave it are
   refused after resolving links.
 - **`state save FILE`** writes the browser's cookies, and the localStorage of the pages the session's
-  tabs are on, to a file inside the workspace (the same rule as `upload`), created readable by its owner
-  only. **The file is the sign-in**: whoever reads it is signed in wherever it was saved from, until those
+  tabs are on, to a file inside the workspace (the same rule as `upload`), replacing it only after
+  the new file has been written. On Unix the new file has mode 0600. On Windows it inherits the
+  directory's permissions, so use a private directory. **The file is the sign-in**: whoever reads it is signed in wherever it was saved from, until those
   sessions end. Its output counts cookies and origins and names their hosts, never a value. With
   `BROWSER_CMD_SITES` set, `state save` and `state load` touch only those hosts, and a `site=HOST` outside
   them is refused. `state load FILE` sets the file's cookies in the browser and writes each origin's

@@ -31,6 +31,7 @@ pub(crate) async fn state(session: &mut Session, args: Value) -> Result<String> 
         let mut state = take(session).await?;
         state.only(&hosts);
         crate::workspace::save_private(&path, serde_json::to_string_pretty(&state)?.as_bytes())?;
+        session.output.saved.borrow_mut().push(path.clone());
         return Ok(format!(
             "Saved {} to {}.\nThe file signs in whoever loads it: keep it out of version control.",
             counted(state.cookies.len(), &state),

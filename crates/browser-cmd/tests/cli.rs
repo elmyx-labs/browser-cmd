@@ -91,13 +91,11 @@ fn object(args: &[&str], env: &[(&str, &str)], stdin: &str) -> (bool, serde_json
 }
 
 #[test]
-fn json_before_or_after_the_arguments_or_from_the_environment_prints_one_object() {
+fn json_before_the_command_or_from_the_environment_prints_one_object() {
     let version = env!("CARGO_PKG_VERSION");
-    for (args, env) in [
-        (vec!["--json", "--version"], vec![]),
-        (vec!["--version", "--json"], vec![]),
-        (vec!["--version"], vec![("BROWSER_CMD_JSON", "1")]),
-    ] {
+    for (args, env) in
+        [(vec!["--json", "--version"], vec![]), (vec!["--version"], vec![("BROWSER_CMD_JSON", "1")])]
+    {
         let (ok, said, _) = object(&args, &env, "");
         assert!(ok && said["ok"] == true && said["command"] == "version", "{args:?}: {said}");
         assert!(said["version"].as_str().unwrap().starts_with(version), "{said}");
@@ -121,7 +119,7 @@ fn json_before_or_after_the_arguments_or_from_the_environment_prints_one_object(
 #[test]
 fn json_help_lists_the_catalogue_and_one_command_gives_its_usage() {
     let text = Command::new(env!("CARGO_BIN_EXE_browser-cmd")).arg("--help").output().unwrap().stdout;
-    for args in [vec!["--help", "--json"], vec!["--json"]] {
+    for args in [vec!["--json", "--help"], vec!["--json"]] {
         let (ok, said, _) = object(&args, &[], "");
         assert!(ok && said["ok"] == true && said["command"] == "help", "{said}");
         assert_eq!(format!("{}\n", said["output"].as_str().unwrap()), String::from_utf8_lossy(&text));
@@ -132,7 +130,7 @@ fn json_help_lists_the_catalogue_and_one_command_gives_its_usage() {
             "{click}"
         );
     }
-    let (ok, said, _) = object(&["text", "--help", "--json"], &[], "");
+    let (ok, said, _) = object(&["--json", "text", "--help"], &[], "");
     assert!(ok && said["ok"] == true && said["command"] == "text", "{said}");
     assert!(said["usage"].as_str().unwrap().contains("max_bytes=N"), "{said}");
     let about = said["about"].as_str().unwrap();
@@ -141,13 +139,13 @@ fn json_help_lists_the_catalogue_and_one_command_gives_its_usage() {
 
 #[test]
 fn json_status_doctor_and_stop_are_objects_that_start_nothing() {
-    let (ok, said, _) = object(&["status", "--json"], &[], "");
+    let (ok, said, _) = object(&["--json", "status"], &[], "");
     assert!(ok && said["ok"] == true && said["command"] == "status", "{said}");
     assert!(said["output"].as_str().unwrap().starts_with("daemon: down (nothing at 127.0.0.1:"), "{said}");
     let (ok, said, _) = object(&["--json", "stop"], &[], "");
     assert!(ok && said["output"].as_str().unwrap().starts_with("daemon: none at 127.0.0.1:"), "{said}");
     // Whether doctor finds a Chrome is the machine's; that it answers with an object is not.
-    let (ok, said, _) = object(&["doctor", "--json"], &[], "");
+    let (ok, said, _) = object(&["--json", "doctor"], &[], "");
     assert_eq!(said["ok"], ok, "{said}");
     assert_eq!(said["command"], "doctor");
     let checks = said["output"].as_str().unwrap();
@@ -159,17 +157,17 @@ fn json_status_doctor_and_stop_are_objects_that_start_nothing() {
 #[test]
 fn a_json_failure_exits_as_before_and_carries_a_code_and_the_message_stderr_has() {
     for (args, env, code, message) in [
-        (vec!["frobnicate", "--json"], vec![], "unknown-command", "unknown command frobnicate"),
-        (vec!["--frobnicate", "--json"], vec![], "bad-arguments", "unexpected arguments: --frobnicate"),
-        (vec!["press", "--json"], vec![], "bad-arguments", "usage: browser-cmd press KEY"),
-        (vec!["click", "{", "--json"], vec![], "bad-arguments", "arguments are not JSON"),
-        (vec!["snapshot", "--json"], vec![], "daemon-unreachable", "BROWSER_CMD_NO_SPAWN"),
-        (vec!["snapshot", "--json"], vec![("BROWSER_CMD_ADDR", "invalid-endpoint")], "config", ""),
-        (vec!["snapshot", "--json"], vec![("BROWSER_CMD_BRIEF", "maybe")], "config", "not a yes or a no"),
+        (vec!["--json", "frobnicate"], vec![], "unknown-command", "unknown command frobnicate"),
+        (vec!["--json", "--frobnicate"], vec![], "bad-arguments", "unexpected arguments: --frobnicate"),
+        (vec!["--json", "press"], vec![], "bad-arguments", "usage: browser-cmd press KEY"),
+        (vec!["--json", "click", "{"], vec![], "bad-arguments", "arguments are not JSON"),
+        (vec!["--json", "snapshot"], vec![], "daemon-unreachable", "BROWSER_CMD_NO_SPAWN"),
+        (vec!["--json", "snapshot"], vec![("BROWSER_CMD_ADDR", "invalid-endpoint")], "config", ""),
+        (vec!["--json", "snapshot"], vec![("BROWSER_CMD_BRIEF", "maybe")], "config", "not a yes or a no"),
     ] {
         let (ok, said, stderr) = object(&args, &env, "");
         assert!(!ok && said["ok"] == false, "{args:?}: {said}");
-        assert_eq!(said["command"], args[0].trim_start_matches('-'), "{said}");
+        assert_eq!(said["command"], args[1].trim_start_matches('-'), "{said}");
         assert_eq!(said["error"]["code"], code, "{args:?}: {said}");
         let told = said["error"]["message"].as_str().unwrap();
         assert!(told.contains(message), "{args:?}: {said}");
@@ -180,7 +178,7 @@ fn a_json_failure_exits_as_before_and_carries_a_code_and_the_message_stderr_has(
 
 #[test]
 fn a_json_batch_is_one_object_holding_each_lines_own() {
-    let (ok, said, _) = object(&["batch", "--json"], &[], "text --help\npress\nsnapshot\n");
+    let (ok, said, _) = object(&["--json", "batch"], &[], "text --help\npress\nsnapshot\n");
     assert!(!ok && said["ok"] == false && said["command"] == "batch", "{said}");
     let results = said["results"].as_array().unwrap();
     assert_eq!(results.len(), 2, "the line after the failure did not run: {said}");
@@ -190,9 +188,9 @@ fn a_json_batch_is_one_object_holding_each_lines_own() {
     assert_eq!(said["error"]["code"], "bad-arguments");
     assert_eq!(
         said["output"],
-        "batch stopped at step 2 of 3: press\nDone, do not repeat:\n1. text --help\nNot run:\nsnapshot"
+        "\nbatch stopped at step 2 of 3: press\nDone, do not repeat:\n1. text --help\nNot run:\nsnapshot"
     );
-    let (ok, said, _) = object(&["batch", "--json"], &[], "");
+    let (ok, said, _) = object(&["--json", "batch"], &[], "");
     assert!(!ok && said["error"]["code"] == "config" && said.get("results").is_none(), "{said}");
 }
 
@@ -409,21 +407,23 @@ fn json_answers_carry_the_page_as_data_and_a_failure_its_code_through_the_daemon
     assert!(output.contains(&format!("link \"Go onward\" {reference}")), "{opened}");
     // The text a model reads is the same with or without the object around it.
     let (text, _) = cli_with(&dir, &addr, &home, &["snapshot"], "");
-    assert_eq!(json(&["snapshot", "--json"], "")["output"], text.trim_end_matches('\n'));
+    assert_eq!(json(&["--json", "snapshot"], "")["output"], text.trim_end_matches('\n'));
 
-    let clicked = json(&["click", reference, "--brief", "--json"], "");
+    let clicked = json(&["--json", "click", reference, "--brief"], "");
     assert!(
         clicked["output"].as_str().unwrap().starts_with("click: Clicked"),
         "--brief is the output: {clicked}"
     );
     assert_eq!(clicked["url"], format!("http://{page}/next"));
-    assert_eq!(json(&["eval", "1 + 1", "--raw", "--json"], "")["output"], "2");
+    assert_eq!(json(&["--json", "eval", "1 + 1", "--raw"], "")["output"], "2");
 
-    let shot = json(&["screenshot", "--json"], "");
+    let saved = json(&["--json", "state", "save", "session.json"], "");
+    assert_eq!(saved["files"][0], dir.join("session.json").canonicalize().unwrap().to_str().unwrap());
+    let shot = json(&["--json", "screenshot"], "");
     let files = shot["files"].as_array().unwrap();
     assert!(files.len() == 1 && std::path::Path::new(files[0].as_str().unwrap()).is_file(), "{shot}");
 
-    let (stdout, stderr) = cli_with(&dir, &addr, &home, &["click", "No such control", "--json"], "");
+    let (stdout, stderr) = cli_with(&dir, &addr, &home, &["--json", "click", "No such control"], "");
     let missed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert!(missed["ok"] == false && missed["error"]["code"] == "element-not-found", "{missed}");
     let message = missed["error"]["message"].as_str().unwrap();
@@ -439,7 +439,18 @@ fn json_answers_carry_the_page_as_data_and_a_failure_its_code_through_the_daemon
         "{missed}"
     );
 
-    let batched = json(&["batch", "--json"], &format!("navigate {url}\nclick \"No such control\"\ntext\n"));
+    // A trailing --json is literal text, even with another field focused.
+    let setup = "document.body.innerHTML='<input aria-label=Search><input id=second>'; document.querySelector('#second').focus()";
+    assert!(json(&["--json", "eval", setup], "")["ok"] == true);
+    assert!(json(&["--json", "snapshot"], "")["ok"] == true);
+    let (typed, error) = cli_with(&dir, &addr, &home, &["type", "Search", "--json"], "");
+    assert!(error.is_empty() && !typed.starts_with('{'), "{typed} {error}");
+    assert_eq!(
+        json(&["--json", "eval", "Array.from(document.querySelectorAll('input'),i=>i.value)", "--raw"], "")["output"],
+        r#"["--json",""]"#
+    );
+
+    let batched = json(&["--json", "batch"], &format!("navigate {url}\nclick \"No such control\"\ntext\n"));
     let results = batched["results"].as_array().unwrap();
     assert!(batched["ok"] == false && results.len() == 2, "{batched}");
     assert!(results[0]["output"].as_str().unwrap().starts_with("navigate: Navigated."), "{batched}");
@@ -529,7 +540,7 @@ fn a_session_asked_for_cookies_of_its_own_refuses_a_command_that_does_not_ask_un
     // `console` reads a log and starts no browser, so none is started here.
     assert!(run(Some("1"), &["console"]).contains("No active tab"));
     for unasked in [None, Some("no")] {
-        let refused = run(unasked, &["console", "--json"]);
+        let refused = run(unasked, &["--json", "console"]);
         assert!(
             refused.contains(r#""code":"session-mismatch""#)
                 && refused.contains("session cli-own has kept cookies of its own since its first command")

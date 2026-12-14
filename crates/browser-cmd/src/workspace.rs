@@ -74,18 +74,14 @@ pub(crate) fn file(workspace: &Path, path: &str) -> Result<PathBuf> {
     Ok(full)
 }
 
-/// Write a file whole that only its owner can read, in place of what is
-/// there: made anew, so a link left at its name is replaced, not followed.
+/// Stage the new file beside its destination so a failed write leaves the
+/// previous sign-in intact. NamedTempFile uses mode 0600 on Unix. On Windows
+/// a private directory is required because new files inherit its permissions.
 pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(path)?, bytes)?;
+    let mut staged = tempfile::NamedTempFile::new_in(path.parent().expect("a workspace file has a parent"))?;
+    std::io::Write::write_all(&mut staged, bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -149,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn a_named_file_stays_inside_the_workspace_and_is_saved_for_its_owner_only() {
+    fn a_named_file_stays_inside_the_workspace_and_is_replaced_whole() {
         let temp = tempfile::tempdir().unwrap();
         let workspace = temp.path().join("work");
         std::fs::create_dir_all(workspace.join("sub")).unwrap();
@@ -164,8 +160,14 @@ mod tests {
         assert!(file(&workspace, "missing/state.json").is_err());
 
         save_private(&path, b"one").unwrap();
+        let previous = std::fs::File::open(&path).unwrap();
         save_private(&path, b"two").unwrap();
+        assert_eq!(std::io::read_to_string(previous).unwrap(), "one");
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        let blocked = workspace.join("sub");
+        assert!(save_private(&blocked, b"three").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&workspace).unwrap().count(), 1, "failed save removed staging file");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -18,7 +18,7 @@ browser-cmd --serve [ADDR]       run the daemon in the foreground (default: 127.
 browser-cmd --help               the command catalogue
 browser-cmd <command> --help     one command's syntax
 browser-cmd --version            the version, and the commit it was built from
-browser-cmd … --json             one JSON object on stdout instead of the text, for a program
+browser-cmd --json …             one JSON object on stdout instead of the text, for a program
 ```
 
 The first command starts the daemon in the background when nothing answers at `BROWSER_CMD_ADDR`. The
@@ -51,7 +51,7 @@ cookies unless `BROWSER_CMD_ISOLATED=1` gives one
   reason on stderr as `browser-cmd: …`, and writes a trace to `.browser-cmd/traces/` in the working
   directory (unless `BROWSER_CMD_NO_TRACE=1`). A command whose outcome is unknown says
   `status=unknown`: check the page before repeating it.
-- `--json`, before or after the arguments, or `BROWSER_CMD_JSON=1`, prints one JSON object instead of the
+- `--json` before the command, or `BROWSER_CMD_JSON=1`, prints one JSON object instead of the
   text: see [JSON output](#json-output).
 
 ### batch
@@ -71,13 +71,13 @@ EOF
 
 ### JSON output
 
-For a program that wraps the CLI (an MCP server, an agent extension, a script). `--json`, among the
-output flags before or after the arguments, or `BROWSER_CMD_JSON=1`, makes every invocation print exactly
+For a program that wraps the CLI (an MCP server, an agent extension, a script). `--json` before the
+command, or `BROWSER_CMD_JSON=1`, makes every invocation print exactly
 one JSON object on one line of stdout, and nothing else there. The exit status, what stderr says and the
 failure trace stay as they are without it; so does the text, which is the object's `output`.
 
 ```sh
-browser-cmd click "Add to basket" --json
+browser-cmd --json click "Add to basket"
 ```
 
 ```json
@@ -95,14 +95,15 @@ A field that does not apply is absent, never `null`; the order of the fields is 
 | `tab` | string | when the session has an active tab after the command | Its handle (`t1`). |
 | `url`, `title` | string | with `tab`, while the browser answers | Where the browser says the tab is, whole, and its title. |
 | `elements` | array | when the command captured the page state | Every ref that state holds, in page order, each as `{"ref": "@e1a.4", "role": "button", "name": "Add to basket"}`: a `ref` is passed as it is to the next command. It is the whole list even when `output` shows only what changed, was cut short, or shows one part (`snapshot @ref`); a failure that ends with the page has it too. Absent when the command captured no state (`eval`, `console`, …). |
-| `files` | array of strings | when any were saved | Absolute paths of the files the invocation wrote: screenshots, a page's PDF, a long text, value or tree kept whole, finished downloads, and the trace of a failure. |
+| `files` | array of strings | when any were saved | Absolute paths of the files the invocation wrote: screenshots, a page's PDF, a long text, value or tree kept whole, finished downloads, saved sign-ins, and the trace of a failure. |
 | `results` | array | `batch`, when a line ran | One such object for each line that ran, in order. A failed batch's `error` is the failed line's, and its `output` says which lines are done and which did not run. |
 | `version` | string | `--version` | The version, and the commit it was built from. |
 | `commands` | array | `--help` | The catalogue: `{"name", "usage", "about"}` for each browser command. |
 | `usage`, `about` | string | `<command> --help` | That command's syntax and description. |
 
 `status`, `doctor`, `restart` and `stop` answer with `ok`, `command` and their lines as `output`. In a
-batch `--json` belongs to the invocation, not to a line.
+batch, put `--json` before `batch`. After a command, `--json` remains an argument. For example,
+`browser-cmd type Search --json` types the literal text `--json` into Search.
 
 #### Error codes
 
@@ -305,7 +306,7 @@ Attach a file from the workspace to a file input, by the ref of the input or of 
 browser-cmd state save|load FILE [site=HOST…]
 ```
 
-Save the browser's sign-ins to a file in the workspace, or load them from one. save writes the browser's cookies and the localStorage of the pages this session's tabs are on, as Playwright's storageState JSON, readable by its owner only; load sets those cookies and puts each origin's localStorage in place before a tab next loads it. So a sign-in made once in a window, or in your own Chrome, is there headless, on another machine or profile. site=HOST, which may be repeated, holds either to those hosts and their subdomains — name the domain the cookies are set on — and saving from a person's own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and names their hosts, never a value; the file is the sign-in itself.
+Save the browser's sign-ins to a file in the workspace, or load them from one. save writes the browser's cookies and the localStorage of the pages this session's tabs are on, as Playwright's storageState JSON. On Unix only the owner can read it. On Windows save it in a private directory because it inherits that directory's permissions. load sets those cookies and puts each origin's localStorage in place before a tab next loads it. So a sign-in made once in a window, or in your own Chrome, is there headless, on another machine or profile. site=HOST, which may be repeated, holds either to those hosts and their subdomains — name the domain the cookies are set on — and saving from a person's own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and names their hosts, never a value; the file is the sign-in itself.
 
 ### eval
 
