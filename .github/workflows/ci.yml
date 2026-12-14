@@ -27,6 +27,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Tests that need Chrome are #[ignore]d and do not run here.
       - run: cargo test --workspace --locked
+      - name: Verify the source package before publishing
+        if: runner.os == 'Linux'
+        run: cargo package --locked -p browser-cmd
 
   chrome:
     strategy:
@@ -66,5 +69,8 @@ jobs:
           jq -e --arg v "$version" '.optionalDependencies | all(. == $v)' package.json
       - name: The npm launcher and the platform packages script are valid
         run: node --check npm/browser-cmd.js && sh -n npm/platform-packages.sh
-      - name: The installer is valid POSIX sh
-        run: sh -n install.sh
+      - name: The installer and packaging check are valid POSIX sh
+        run: sh -n install.sh && sh -n bench/check-packaging.sh
+      - name: PowerShell can parse the Windows installer
+        shell: pwsh
+        run: '[void][scriptblock]::Create((Get-Content -Raw install.ps1))'
