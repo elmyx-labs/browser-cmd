@@ -281,13 +281,20 @@ fn cli_with(
     args: &[&str],
     stdin: &str,
 ) -> (String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
-        .args(args)
-        .current_dir(dir)
-        .env("HOME", home)
-        .env("BROWSER_CMD_ADDR", addr)
-        .env("BROWSER_CMD_HEADLESS", "1")
-        .env("BROWSER_CMD_PACE", "0")
+    with_input(
+        Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+            .args(args)
+            .current_dir(dir)
+            .env("HOME", home)
+            .env("BROWSER_CMD_ADDR", addr)
+            .env("BROWSER_CMD_HEADLESS", "1")
+            .env("BROWSER_CMD_PACE", "0"),
+        stdin,
+    )
+}
+
+fn with_input(command: &mut Command, stdin: &str) -> (String, String) {
+    let mut child = command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -523,17 +530,69 @@ fn a_daemon_refuses_the_commands_it_was_told_to_and_a_later_command_cannot_lift_
     stop_owned_daemon(&addr);
 }
 
+/// A server whose socket stays bound from allocation to teardown. A closed
+/// probe socket cannot reserve its address for a later CLI subprocess.
+struct SessionServer {
+    child: std::process::Child,
+    address: String,
+    token: String,
+}
+
+impl SessionServer {
+    fn new(home: &std::path::Path) -> Self {
+        use std::io::{BufRead, BufReader};
+        let mut bytes = [0; 24];
+        getrandom::fill(&mut bytes).unwrap();
+        let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let child = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+            .args(["--serve", "127.0.0.1:0"])
+            .current_dir(home)
+            .env("HOME", home)
+            .env("BROWSER_CMD_RPC_TOKEN", &token)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut server = Self { child, token, address: String::new() };
+        let log = BufReader::new(server.child.stderr.as_mut().unwrap());
+        for line in log.lines() {
+            let line = line.unwrap();
+            if let Some(address) = line.strip_prefix("browser-cmd: serving at http://") {
+                server.address = address.split('/').next().unwrap().to_owned();
+                return server;
+            }
+        }
+        panic!("session test daemon exited before announcing its address")
+    }
+
+    fn client(&self, home: &std::path::Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_browser-cmd"));
+        cmd.current_dir(home)
+            .env("HOME", home)
+            .env("BROWSER_CMD_ADDR", &self.address)
+            .env("BROWSER_CMD_RPC_TOKEN", &self.token)
+            .env("BROWSER_CMD_NO_SPAWN", "1")
+            .env("BROWSER_CMD_NO_TRACE", "1");
+        cmd
+    }
+}
+
+impl Drop for SessionServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// The client reads `BROWSER_CMD_ISOLATED`, or `isolated` in a config file,
 /// and sends it with each command: a session is isolated or not from its
 /// first one, and a later command that says otherwise is refused until `close`.
 #[test]
 fn a_session_asked_for_cookies_of_its_own_refuses_a_command_that_does_not_ask_until_it_is_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let addr = daemon_address();
+    let server = SessionServer::new(temp.path());
     let run = |isolated: Option<&str>, args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_browser-cmd"));
-        command.args(args).current_dir(temp.path()).env("HOME", temp.path()).env("BROWSER_CMD_ADDR", &addr);
-        command.env("BROWSER_CMD_SESSION", "own").env("BROWSER_CMD_NO_TRACE", "1");
+        let mut command = server.client(temp.path());
+        command.args(args).env("BROWSER_CMD_SESSION", "own").env_remove("BROWSER_CMD_ISOLATED");
         if let Some(isolated) = isolated {
             command.env("BROWSER_CMD_ISOLATED", isolated);
         }
@@ -542,8 +601,9 @@ fn a_session_asked_for_cookies_of_its_own_refuses_a_command_that_does_not_ask_un
     };
     let unparsed = run(Some("maybe"), &["console"]);
     assert!(unparsed.contains("BROWSER_CMD_ISOLATED=\"maybe\" is not a yes or a no"), "{unparsed}");
-    // `console` reads a log and starts no browser, so none is started here.
-    assert!(run(Some("1"), &["console"]).contains("No active tab"));
+    // `console` starts no browser.
+    let first = run(Some("1"), &["console"]);
+    assert!(first.contains("No active tab"), "{first}");
     for unasked in [None, Some("no")] {
         let refused = run(unasked, &["--json", "console"]);
         assert!(
@@ -560,7 +620,6 @@ fn a_session_asked_for_cookies_of_its_own_refuses_a_command_that_does_not_ask_un
     assert!(run(None, &["close"]).contains("The session ended"));
     assert!(run(None, &["console"]).contains("No active tab"), "opened anew, sharing the profile");
     assert!(run(Some("yes"), &["console"]).contains("has shared the browser profile's cookies"));
-    stop_owned_daemon(&addr);
 }
 
 /// A person's own Chrome is stood in for by a listener under a home of the
@@ -617,26 +676,31 @@ fn a_command_on_a_persons_chrome_says_at_once_that_it_waits_for_allow_and_asks_o
 #[test]
 fn session_prefix_overrides_environment_but_never_steals_text_or_stops_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
-    let addr = daemon_address();
+    let server = SessionServer::new(dir.path());
     let run = |args: &[&str], isolated: &str| {
-        let output = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+        let output = server
+            .client(dir.path())
             .args(args)
-            .current_dir(dir.path())
-            .env("HOME", dir.path())
-            .env("BROWSER_CMD_ADDR", &addr)
-            .env("BROWSER_CMD_NO_TRACE", "1")
             .env("BROWSER_CMD_SESSION", "first")
             .env("BROWSER_CMD_ISOLATED", isolated)
             .output()
             .unwrap();
-        String::from_utf8(output.stdout).unwrap()
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
     };
-    assert!(run(&["--session", "first", "console"], "1").contains("No active tab"));
+    let first = run(&["--session", "first", "console"], "1");
+    assert!(first.contains("No active tab"), "{first}");
     assert!(run(&["--json", "console"], "0").contains("session-mismatch"));
     assert!(run(&["--json", "--session", "second", "console"], "0").contains("No active tab"));
     assert!(run(&["--session", "second", "--json", "console"], "1").contains("session-mismatch"));
-    let batch =
-        cli_with(dir.path(), &addr, dir.path(), &["--session", "first", "--json", "batch"], "console\n");
+    let batch = with_input(
+        server.client(dir.path()).env("BROWSER_CMD_ISOLATED", "0").args([
+            "--session",
+            "first",
+            "--json",
+            "batch",
+        ]),
+        "console\n",
+    );
     assert!(batch.0.contains("session-mismatch"), "{}", batch.0);
     for args in [
         vec!["--session"],
@@ -651,7 +715,6 @@ fn session_prefix_overrides_environment_but_never_steals_text_or_stops_the_daemo
     }
     let (_, literal, _) = object(&["--json", "type", "--session"], &[], "");
     assert_eq!(literal["error"]["code"], "daemon-unreachable");
-    stop_owned_daemon(&addr);
 }
 
 #[test]
