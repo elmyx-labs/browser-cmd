@@ -488,3 +488,31 @@ async fn a_reused_row_is_no_longer_a_ref_for_its_previous_suggestion() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_selection_is_rechecked_after_the_hands_pause() {
+    let addr = serve(
+        "<!doctype html><title>Pickup</title>
+        <input role=combobox aria-label=City id=q aria-controls=lb>
+        <ul role=listbox id=lb hidden><li role=option id=city>London</li></ul>
+        <output id=out>nothing picked</output>
+        <script>
+        q.oninput=()=>lb.hidden=false;
+        city.onmouseenter=()=>setTimeout(()=>city.textContent='Gatwick',60);
+        city.onclick=()=>out.textContent=city.textContent;
+        </script>"
+            .into(),
+    );
+    on_page_with(
+        addr,
+        |settings| settings.pace = 1.0,
+        async |session, _| {
+            let result =
+                session.execute("choose", json!({"ref":"City","text":"Lon","option":"London"})).await;
+            let picked = value(session, "out.textContent").await;
+            assert!(!result.ok && picked.contains("nothing picked"), "{picked}: {}", result.output);
+        },
+    )
+    .await;
+}

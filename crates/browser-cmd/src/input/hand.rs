@@ -222,15 +222,22 @@ impl Hand {
         Ok(())
     }
 
-    pub(crate) async fn click(&mut self, tab: &Tab, x: f64, y: f64) -> Result<()> {
+    /// Travel and pause before the caller's final hit test. A page may
+    /// replace the control during the pause, even after the pointer stops.
+    pub(crate) async fn prepare_press(&mut self, tab: &Tab, x: f64, y: f64) -> Result<()> {
         self.move_to(tab, x, y).await?;
+        self.pause(tempo::BEFORE_PRESS).await;
+        Ok(())
+    }
+
+    pub(crate) async fn click(&mut self, tab: &Tab, x: f64, y: f64) -> Result<()> {
+        self.prepare_press(tab, x, y).await?;
         self.press(tab, x, y, 1).await
     }
 
     /// A right-button click, which opens a page's own context menu — the
     /// `contextmenu` event, not the OS menu.
     pub(crate) async fn secondary(&mut self, tab: &Tab, x: f64, y: f64) -> Result<()> {
-        self.pause(tempo::BEFORE_PRESS).await;
         self.event(tab, "mousePressed", x, y, Some(("right", 1)), true).await?;
         self.pause(tempo::HOLD).await;
         self.event(tab, "mouseReleased", x, y, Some(("right", 1)), true).await
@@ -241,7 +248,6 @@ impl Hand {
     /// the travel so a caller can look at what is under the cursor once it has
     /// arrived, before it commits to the press.
     pub(crate) async fn press(&mut self, tab: &Tab, x: f64, y: f64, times: i64) -> Result<()> {
-        self.pause(tempo::BEFORE_PRESS).await;
         for count in 1..=times {
             if count > 1 {
                 self.pause(tempo::BETWEEN_CLICKS).await;

@@ -194,7 +194,7 @@ async fn pick(
     let option = current_option(session, tab, index).await?;
     let mut did = "could not reach";
     if let Ok((x, y)) = aim(session, tab, option).await {
-        session.hand.move_to(tab, x, y).await?;
+        session.hand.prepare_press(tab, x, y).await?;
         if covered_by(session, tab, option, x, y).await?.is_none() {
             current_option(session, tab, index).await?;
             session.hand.press(tab, x, y, 1).await?;

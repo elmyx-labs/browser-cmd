@@ -84,7 +84,7 @@ async fn arrive(
 ) -> Result<((f64, f64), Option<i64>, Option<String>)> {
     let (x, y) = point(session, tab, target, "click").await?;
     let node = target.r#ref.as_deref().and_then(|reference| session.node(reference).ok());
-    session.hand.move_to(tab, x, y).await?;
+    session.hand.prepare_press(tab, x, y).await?;
     let cover = match node {
         Some(node) => covered_by(session, tab, node, x, y).await?,
         None => None,
