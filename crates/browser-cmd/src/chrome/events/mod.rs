@@ -51,9 +51,6 @@ pub(crate) struct Events {
     pub(crate) joining: bool,
     /// The tempo a dialog is read at before it is answered: a person's at 1, none at 0.
     pub(crate) pace: f64,
-    /// When a target last stopped and has not been started again since: a
-    /// service worker the browser retired while a request was on its way to it.
-    pub(crate) stopped: Option<std::time::Instant>,
 }
 
 impl Events {
@@ -209,7 +206,6 @@ impl Events {
             // worker stopped when idle and started for the next request of
             // its site would never answer it.
             "Inspector.targetReloadedAfterCrash" if self.disguise.is_some() => {
-                self.stopped = None;
                 return vec![Reply::now(Some(session), "Runtime.runIfWaitingForDebugger", json!({}))];
             }
             "Fetch.requestPaused" if self.blank.contains(session) => {
@@ -294,10 +290,7 @@ impl Events {
                     Note::Refused { url, status: response["status"].as_u64().unwrap_or_default() },
                 )
             }
-            "Inspector.targetCrashed" => {
-                self.stopped = Some(std::time::Instant::now());
-                self.notes.add(session, Note::Crashed);
-            }
+            "Inspector.targetCrashed" => self.notes.add(session, Note::Crashed),
             "Log.entryAdded" if !session.is_empty() => self.logs.add(session, &params["entry"]),
             _ => {}
         }
@@ -655,19 +648,6 @@ mod tests {
         let attached = json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page"},"waitingForDebugger":true}});
         let held = events.apply(&attached, Dialogs::Accept).remove(1);
         assert_eq!(left(held.params), ["service_worker", "shared_worker", "browser", "tab"]);
-    }
-
-    #[test]
-    fn a_target_that_stopped_is_remembered_until_it_starts_again() {
-        let mut events = Events { disguise: Some(json!({ "userAgent": "UA" })), ..Events::default() };
-        assert!(events.stopped.is_none());
-        apply(&mut events, json!({"sessionId":"worker","method":"Inspector.targetCrashed","params":{}}));
-        assert!(events.stopped.is_some());
-        apply(
-            &mut events,
-            json!({"sessionId":"worker","method":"Inspector.targetReloadedAfterCrash","params":{}}),
-        );
-        assert!(events.stopped.is_none());
     }
 
     #[test]
