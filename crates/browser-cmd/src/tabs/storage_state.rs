@@ -34,8 +34,31 @@ impl StorageState {
             let (line, column) = (error.line(), error.column());
             Error::Tool(format!("not a storageState JSON file (line {line}, column {column})"))
         })?;
+        // Validate every record before changing the first browser context.
+        // An incomplete entry must not turn into a literal "undefined" value.
+        let invalid = || Error::Tool("not a storageState JSON file".into());
+        if state.cookies.is_empty() && state.origins.is_empty() {
+            let raw: Value = serde_json::from_str(text).map_err(|_| invalid())?;
+            if !raw["cookies"].is_array() && !raw["origins"].is_array() {
+                return Err(invalid());
+            }
+        }
+        let pair = |v: &Value| v["name"].is_string() && v["value"].is_string();
+        for cookie in &state.cookies {
+            if !pair(cookie)
+                || cookie["domain"].as_str().is_none_or(str::is_empty)
+                || !cookie["path"].is_string()
+                || cookie.get("expires").is_some_and(|v| !v.is_number())
+                || ["httpOnly", "secure"].iter().any(|key| cookie.get(key).is_some_and(|v| !v.is_boolean()))
+            {
+                return Err(invalid());
+            }
+        }
         for origin in &mut state.origins {
-            let url = crate::web::web_url(&origin.origin)?;
+            if !origin.local_storage.iter().all(pair) {
+                return Err(invalid());
+            }
+            let url = crate::web::web_url(&origin.origin).map_err(|_| invalid())?;
             origin.origin = url.origin().ascii_serialization();
         }
         Ok(state)
@@ -193,6 +216,19 @@ mod tests {
         let unspecified = json!({"name":"a","value":"b","domain":"a.test","path":"/","expires":-1.0,
             "session":true,"httpOnly":false,"secure":false});
         assert_eq!(filed(&unspecified)["sameSite"], "Lax", "as Playwright writes a cookie with none");
+    }
+
+    #[test]
+    fn malformed_records_are_rejected_before_restoring_any_origin() {
+        for text in [
+            r#"{"cookies":[{"name":"sid","value":"private-value"}]}"#,
+            r#"{"origins":[{"origin":"https://example.test","localStorage":[{"name":"private-value"}]}]}"#,
+            r#"{"origins":[{"origin":"https://example.test","localStorage":[{"value":"private-value","name":0}]}]}"#,
+            r#"{"another":"private-value"}"#,
+        ] {
+            let refused = StorageState::parse(text).err().expect("invalid state");
+            assert!(!refused.to_string().contains("private-value"));
+        }
     }
 
     #[test]

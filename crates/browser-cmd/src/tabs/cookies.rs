@@ -37,7 +37,8 @@ pub(crate) async fn set(cdp: &Cdp, context: Option<&str>, cookies: &[Value]) -> 
     }
     let now = all(cdp, context).await?;
     let there = |cookie: &&Value| {
-        now.iter().any(|held| ["name", "domain", "path"].iter().all(|field| held[field] == cookie[field]))
+        now.iter()
+            .any(|held| ["name", "domain", "path", "value"].iter().all(|field| held[field] == cookie[field]))
     };
     Ok(cookies.iter().filter(there).count())
 }
