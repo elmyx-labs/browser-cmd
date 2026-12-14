@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- When a name fits several controls, the refusal keeps their refs even when a text search also
+  finds multiple matches. If a scroll text search misses a panel name followed by a direction
+  and a distance, it suggests the wheel command for the unique matching ref.
+- `network` accepts a leading query fragment containing `=` as an address filter. Its options
+  `find=`, `body=` and `max_bytes=` keep their meanings.
+- `choose` skips decorative rows without shifting the click to a different option, refuses
+  duplicate exact matches and stops sending keys when the list has closed.
+- `pages` retries a read once if the document changes during capture, without repeating navigation.
+- `state load` validates cookie and local storage records before applying them and checks the
+  restored cookie values. A malformed record can no longer silently store the word undefined.
+- A click can reach a clipped radio through its own label. A drag between matching handles in
+  a sortable list crosses the target midpoint in the direction of travel.
+
 - A headless browser no longer leaves a site's service worker held when the browser starts it again: a
   navigation that goes through the worker (a loaded Google Maps opened at another of its addresses) was
   refused with "did not start answering" in 0.2.0. A service or shared worker has one session, the
@@ -30,10 +43,8 @@
 - An action by ref no longer fails with "document changed during capture" because a frame of the page
   attached or loaded while it was aiming (a game in a frame, right after `navigate`): it aims once more when
   the ref's own document still stands, and never after the press.
-- A control that is an empty box under its own row's text (a Google Flights result, a `div role="link"` laid
-  under the row) is clicked through that text instead of being refused as covered by it. A tooltip, a
-  dialog, another control, words with a handler of their own or a layer pinned to the window over it is
-  a cover as before.
+- A click on an empty row link can use an exposed point on the link itself. Overlying text
+  is accepted only when the row handles the click and neither branch intercepts it.
 - A button inside a closed shadow root whose host has no box (a newsletter pop-up) is no longer refused as
   covered by a node "0x0". A layer inside the shadow root is a cover as before, and so is an empty node
   whose pseudo-element paints over a control (a backdrop, the thumb over Booking's price slider).

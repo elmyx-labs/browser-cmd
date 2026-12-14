@@ -562,10 +562,24 @@ pub const CATALOGUE: &[Command] = &[
         usage: "[FIND] [body=true] [max_bytes=N]",
         about: "The data the page fetched for itself — XHR, fetch, event-stream and socket messages — as \
                 untrusted data: the JSON behind a map, a chart, a search or a feed, which says more than \
-                the pixels drawn from it. Lists the responses whose address has FIND; body=true reads \
+                the pixels drawn from it. FIND can include =, as in tbm=map. Lists the responses \
+                whose address has FIND; body=true reads \
                 the newest three, saving a long one whole under .browser-cmd/. The first call on a tab \
                 starts recording unless BROWSER_CMD_NETWORK=1 already did.",
-        parse: find_then_pairs,
+        parse: |rest| match rest.split_first() {
+            // A query fragment such as tbm=map is a literal URL filter.
+            Some((find, flags))
+                if !matches!(find.split_once('='), Some(("find" | "body" | "max_bytes", _))) =>
+            {
+                let mut args = pairs(flags)?;
+                if args.get("find").is_some() && find.contains('=') {
+                    return Err(needs("network", "one address filter"));
+                }
+                args["find"] = json!(find);
+                Ok(args)
+            }
+            _ => pairs(rest),
+        },
         changing: false,
         run: run!(crate::tools::network::network),
     },
@@ -740,6 +754,21 @@ mod tests {
         assert!(acts("tab", json!({"action":"switch","id":"t1"})) && acts("tab", json!({"action":"tidy"})));
         assert!(!acts("console", json!({})) && !acts("network", json!({})) && !acts("close", json!({})));
         assert!(acts("snapshot", json!({})) && acts("navigate", json!({"url":"https://a.test/"})));
+    }
+
+    #[test]
+    fn network_filters_can_contain_query_parameters() {
+        let read =
+            |words: &[&str]| arguments("network", &words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        for find in ["tbm=map", "q=Denver", "batchexecute?rpcids=qv9Egd", "rpcids="] {
+            assert_eq!(
+                read(&[find, "body=true", "max_bytes=3000"]).unwrap(),
+                json!({"find":find,"body":true,"max_bytes":3000})
+            );
+        }
+        assert_eq!(read(&["find=tbm=map", "body=true"]).unwrap(), json!({"find":"tbm=map", "body":true}));
+        assert_eq!(read(&["body=true", "max_bytes=3000"]).unwrap(), json!({"body":true, "max_bytes":3000}));
+        assert_eq!(read(&["max_bytes=400"]).unwrap(), json!({"max_bytes":400}));
     }
 
     #[test]

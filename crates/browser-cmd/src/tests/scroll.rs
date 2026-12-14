@@ -239,3 +239,25 @@ async fn real_chrome_scrolls_by_the_number_after_the_direction_and_by_the_defaul
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_panel_name_in_place_of_a_ref_keeps_literal_text_and_offers_the_ref_on_a_miss() {
+    let addr = serve(
+        "<!doctype html><title>Results</title>
+        <div role=region tabindex=0 aria-label='Side panel' style='height:120px;overflow:auto'>
+        <div style='height:900px'>History down 280</div></div>"
+            .into(),
+    );
+    on_page(addr, async |session, _| {
+        let literal = session.execute("scroll", json!({"to":"History down 280"})).await;
+        assert!(literal.ok, "{}", literal.output);
+        let refused = session.execute("scroll", json!({"to":"Side panel down 280"})).await;
+        assert!(
+            !refused.ok && refused.output.contains("scroll @e") && refused.output.contains(" down 280"),
+            "{}",
+            refused.output
+        );
+    })
+    .await;
+}

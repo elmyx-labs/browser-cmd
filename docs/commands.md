@@ -343,7 +343,7 @@ What the current tab logged — errors, blocked requests, CSP violations — as 
 browser-cmd network [FIND] [body=true] [max_bytes=N]
 ```
 
-The data the page fetched for itself — XHR, fetch, event-stream and socket messages — as untrusted data: the JSON behind a map, a chart, a search or a feed, which says more than the pixels drawn from it. Lists the responses whose address has FIND; body=true reads the newest three, saving a long one whole under .browser-cmd/. The first call on a tab starts recording unless BROWSER_CMD_NETWORK=1 already did.
+The data the page fetched for itself — XHR, fetch, event-stream and socket messages — as untrusted data: the JSON behind a map, a chart, a search or a feed, which says more than the pixels drawn from it. FIND can include =, as in tbm=map. Lists the responses whose address has FIND; body=true reads the newest three, saving a long one whole under .browser-cmd/. The first call on a tab starts recording unless BROWSER_CMD_NETWORK=1 already did.
 
 ### retry-clean
 
