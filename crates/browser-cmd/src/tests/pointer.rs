@@ -496,6 +496,48 @@ async fn real_chrome_clicks_an_empty_link_through_the_row_text_laid_over_it() {
     .await;
 }
 
+/// A listener registered by script does not appear in the markup. Either
+/// the text or a wrapper between it and the row may intercept a click.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_an_empty_link_under_text_with_its_own_listener() {
+    for markup in ["Price insights", "<span style='display:block;height:100%'>Price insights</span>"] {
+        let address = serve(rows(&[&format!(
+            r#"<div id="cover" style="position:absolute;inset:0;background:white">{markup}</div>
+            <script>cover.addEventListener('click', e => {{
+                e.stopPropagation(); out.textContent = 'wrong action';
+            }});</script>"#
+        )]));
+        on_page(address, async |session, _| {
+            let clicked = session.execute("click", json!({ "ref": "Select flight 0" })).await;
+            let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+            assert!(read.output.contains("nothing picked"), "{}", read.output);
+            assert!(!clicked.ok && clicked.output.contains("element is covered by"), "{}", clicked.output);
+        })
+        .await;
+    }
+}
+
+/// The row must handle the click on behalf of the link. Geometry alone
+/// cannot make sibling text forward an event to a link.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_an_empty_link_when_the_row_does_not_share_its_click() {
+    let address = serve(rows(&[
+        "<script>document.currentScript.parentElement.onclick = null;</script>",
+        r#"<script>document.currentScript.parentElement.querySelector('[role=link]').addEventListener('click', e => e.stopPropagation());</script>"#,
+    ]));
+    on_page(address, async |session, _| {
+        for row in 0..2 {
+            let clicked = session.execute("click", json!({ "ref": format!("Select flight {row}") })).await;
+            assert!(!clicked.ok && clicked.output.contains("element is covered by"), "{}", clicked.output);
+        }
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("nothing picked"), "{}", read.output);
+    })
+    .await;
+}
+
 /// What lies over such a row and is not its text is still a cover: a tooltip,
 /// words with a handler, another control, a dialog, a layer pinned to the
 /// window inside the row, and a banner over the page.

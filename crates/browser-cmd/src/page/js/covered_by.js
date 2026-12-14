@@ -32,7 +32,9 @@ function(x, y) {
     // as a twin input does: a button over the field is a control of its own.
     const TWIN = 'textarea,[contenteditable],input:not([type=button],[type=submit],[type=reset],[type=image],[type=checkbox],[type=radio],[type=file])';
     const other = (e) => (e !== hit || !hit.matches(TWIN)) && !e.contains(this) && !this.contains(e);
-    if (shared && shared !== document.body && ![...shared.querySelectorAll(CONTROLS)].some(other)) return null;
+    const empty = !this.firstElementChild && !this.textContent.trim();
+    if (shared && shared !== document.body && (!empty || this.matches(TWIN))
+        && ![...shared.querySelectorAll(CONTROLS)].some(other)) return null;
     // Words laid over an empty box that is the control — a result row whose link
     // is a bare backing under the row's text — are the control's face: a person
     // clicks the row there. Only plain words inside that box count, in nothing a
@@ -42,13 +44,22 @@ function(x, y) {
     const APART = CONTROLS + ',a,[onclick],[role=tooltip],[role=dialog],[aria-modal=true],dialog';
     const apart = (e) => e.matches(APART) || e.onclick || /fixed|sticky/.test(getComputedStyle(e).position);
     const [face, own, row] = [hit, this, shared || hit].map((e) => e.getBoundingClientRect());
-    if (shared && shared !== document.body && !this.firstElementChild && !this.textContent.trim()
+    if (shared && shared !== document.body && empty && this.matches('[role=link]')
         && (hit.innerText || '').trim()
         && face.left >= own.left && face.top >= own.top && face.right <= own.right && face.bottom <= own.bottom
         && row.width * row.height <= 2 * own.width * own.height) {
         let plain = true;
         for (let e = hit; e !== shared; e = e.parentElement) plain &&= !apart(e);
-        if (plain) return null;
+        // Markup cannot tell whether a listener installed with addEventListener
+        // intercepts the click. Let Chrome check both paths to the common row.
+        if (plain) {
+            const branch = (e) => {
+                while (e.parentElement !== shared) e = e.parentElement;
+                return e;
+            };
+            return { node: hit, detail: JSON.stringify(hit.innerText.trim().slice(0, COVER_CHARS)),
+                clickParent: shared, clickFace: branch(hit), clickTarget: branch(this) };
+        }
     }
     const words = (hit.getAttribute('aria-label') || hit.innerText || '').trim().slice(0, COVER_CHARS);
     if (words) return { node: hit, detail: JSON.stringify(words) };
