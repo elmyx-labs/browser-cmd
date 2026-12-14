@@ -156,6 +156,8 @@ fn json_status_doctor_and_stop_are_objects_that_start_nothing() {
 #[test]
 fn a_json_failure_exits_as_before_and_carries_a_code_and_the_message_stderr_has() {
     for (args, env, code, message) in [
+        (vec!["--json", "state", "forget", "state.json"], vec![], "bad-arguments", "save or load"),
+        (vec!["--json", "state", "save", "state.json", "site="], vec![], "bad-arguments", "host after site="),
         (vec!["--json", "frobnicate"], vec![], "unknown-command", "unknown command frobnicate"),
         (vec!["--json", "--frobnicate"], vec![], "bad-arguments", "unexpected arguments: --frobnicate"),
         (vec!["--json", "press"], vec![], "bad-arguments", "usage: browser-cmd press KEY"),

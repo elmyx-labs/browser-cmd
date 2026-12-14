@@ -494,7 +494,13 @@ pub const CATALOGUE: &[Command] = &[
             let [action, file] = words.as_slice() else {
                 return Err(needs("state", "save or load, and a file"));
             };
+            if !matches!(action.as_str(), "save" | "load") || file.trim().is_empty() {
+                return Err(needs("state", "save or load, and a file"));
+            }
             let sites: Vec<&str> = sites.iter().map(|site| &site["site=".len()..]).collect();
+            if sites.iter().any(|site| site.trim().trim_matches('.').is_empty()) {
+                return Err(needs("state", "a host after site="));
+            }
             Ok(json!({ "action": action, "file": file, "site": sites }))
         },
         changing: false,
@@ -872,6 +878,9 @@ usage: browser-cmd scroll "
             json!({"action":"save", "file":"state.json", "site":["a.test", "b.test"]})
         );
         assert!(state(&["load"]).is_err());
+        assert!(state(&["forget", "state.json"]).is_err());
+        assert!(state(&["save", ""]).is_err());
+        assert!(state(&["load", "state.json", "site="]).is_err());
     }
 
     #[test]
