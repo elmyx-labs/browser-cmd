@@ -69,7 +69,16 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     ("chrome/traffic.rs", &["Network.*"]),
     ("input/", &["Input.*"]),
-    ("page/world.rs", &["Runtime.*", "Page.createIsolatedWorld", "DOM.resolveNode", "DOM.describeNode"]),
+    (
+        "page/world.rs",
+        &[
+            "Runtime.*",
+            "Page.createIsolatedWorld",
+            "DOM.resolveNode",
+            "DOM.describeNode",
+            "DOMDebugger.getEventListeners",
+        ],
+    ),
     ("page/frames.rs", &["Page.getFrameTree"]),
     (
         "page/navigation.rs",
