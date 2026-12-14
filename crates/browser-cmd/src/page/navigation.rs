@@ -16,47 +16,19 @@ pub(crate) enum Landing {
     NoAnswer,
 }
 
-/// How long a navigation is left alone before a worker that stopped under it
-/// and did not start again is taken as why it has no answer.
-const STRANDED: Duration = Duration::from_secs(1);
-
 pub(crate) async fn navigate(tab: &Tab, url: &str, wait: Duration) -> Result<Landing> {
-    let deadline = tokio::time::Instant::now() + wait;
-    for again in [true, false] {
-        let asked = std::time::Instant::now();
-        let navigating = tab.call("Page.navigate", json!({ "url": url }));
-        tokio::pin!(navigating);
-        let answer = loop {
-            tokio::select! {
-                answer = &mut navigating => break Some(answer),
-                () = tokio::time::sleep_until(deadline) => break None,
-                // A site's service worker retired while the request was on its
-                // way to it never answers that request; the same address asked
-                // again goes to the worker that took its place.
-                () = tokio::time::sleep(STRANDED), if again => {
-                    if tab.cdp.events().stopped.is_some_and(|at| at >= asked) {
-                        break None;
-                    }
-                }
-            }
-        };
-        match answer {
-            Some(answer) => {
-                return Ok(match answer?["errorText"].as_str() {
-                    Some(reason) => Landing::Failed(reason.to_owned()),
-                    None => Landing::Committed,
-                });
-            }
-            // A site that never starts answering holds the tab until the
-            // network gives up, minutes later: the load is stopped, so the
-            // tab stays usable.
-            None => drop(tab.send("Page.stopLoading", json!({}))),
-        }
-        if tokio::time::Instant::now() >= deadline {
-            break;
-        }
-    }
-    Ok(Landing::NoAnswer)
+    let navigating = tab.call("Page.navigate", json!({ "url": url }));
+    let Ok(answer) = tokio::time::timeout(wait, navigating).await else {
+        // A site that never starts answering holds the tab until the network
+        // gives up, minutes later: past the wait the load is stopped, so the
+        // tab stays usable.
+        let _ = tab.send("Page.stopLoading", json!({}));
+        return Ok(Landing::NoAnswer);
+    };
+    Ok(match answer?["errorText"].as_str() {
+        Some(reason) => Landing::Failed(reason.to_owned()),
+        None => Landing::Committed,
+    })
 }
 
 /// Go `step` entries back or forward; false when there is no entry there.
@@ -73,4 +45,31 @@ pub(crate) async fn history(tab: &Tab, step: i64) -> Result<bool> {
 
 pub(crate) async fn reload(tab: &Tab) -> Result<()> {
     tab.call("Page.reload", json!({})).await.map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chrome::cdp::Cdp;
+    use crate::settings::Dialogs;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crash_in_another_session_neither_stops_nor_repeats_a_pending_navigation() {
+        let (cdp, mut wire) = Cdp::fixture(true, Duration::from_secs(20));
+        let tab = Tab::fixture(cdp.into(), "target".into(), "page".into());
+        let wait = Duration::from_secs(5);
+        let start = tokio::time::Instant::now();
+        let crash = async {
+            assert!(wire.recv().await.unwrap().contains("Page.navigate"));
+            tab.cdp.events().apply(
+                &json!({"sessionId":"other","method":"Inspector.targetCrashed","params":{}}),
+                Dialogs::Accept,
+            );
+            assert!(wire.recv().await.unwrap().contains("Page.stopLoading"));
+            assert_eq!(start.elapsed(), wait);
+        };
+        let (answer, ()) = tokio::join!(navigate(&tab, "https://example.test", wait), crash);
+        assert!(matches!(answer.unwrap(), Landing::NoAnswer));
+        assert!(wire.try_recv().is_err());
+    }
 }
