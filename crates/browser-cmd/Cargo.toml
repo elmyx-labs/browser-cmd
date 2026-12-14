@@ -6,7 +6,6 @@ rust-version.workspace = true
 description = "A real Chrome for AI agents, driven from the shell: one binary, a warm daemon, and the page as an accessibility tree with refs"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "../../README.md"
 keywords = ["browser", "chrome", "cdp", "agent", "cli"]
 categories = ["command-line-utilities", "development-tools", "web-programming"]

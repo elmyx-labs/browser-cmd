@@ -8,7 +8,6 @@ edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/elmyx-labs/browser-cmd"
-homepage = "https://github.com/elmyx-labs/browser-cmd"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
