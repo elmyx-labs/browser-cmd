@@ -25,6 +25,7 @@ scripts! {
     FILE_INPUT = "file_input.js";
     IMAGES = "images.js";
     LIST = "list.js";
+    LOCAL_STORAGE = "local_storage.js";
     LOCATE = "locate.js";
     MARKUP = "markup.js";
     OPTION = "option.js";
@@ -36,6 +37,7 @@ scripts! {
     READ = "read.js";
     SCROLL_TO_TEXT = "scroll_to_text.js";
     SELECT_OPTION = "select_option.js";
+    SET_LOCAL_STORAGE = "set_local_storage.js";
     SET_VALUE = "set_value.js";
     SUBMITS = "submits.js";
     SUGGESTIONS = "suggestions.js";

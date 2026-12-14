@@ -9,6 +9,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]
 pub enum Error {
     Config(String),
+    /// No Chrome to launch was found on this machine.
+    NoChrome(String),
     Io(std::io::Error),
     Json(serde_json::Error),
     Tool(String),
@@ -35,7 +37,7 @@ impl Error {
     /// may have done the thing anyway.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Config(_) => "config",
+            Self::Config(_) | Self::NoChrome(_) => "config",
             Self::Io(_) => "io",
             Self::Json(_) => "json",
             Self::Tool(_) | Self::Cdp(_) | Self::Closed => "tool",
@@ -46,12 +48,21 @@ impl Error {
             Self::Unacknowledged(_) => "unacknowledged",
         }
     }
+
+    /// The kind, told apart further where a program wrapping the CLI must
+    /// branch: the `code` of a `--json` failure.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoChrome(_) => "no-browser",
+            other => other.kind(),
+        }
+    }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Config(value) => write!(f, "configuration error: {value}"),
+            Self::Config(value) | Self::NoChrome(value) => write!(f, "configuration error: {value}"),
             Self::Io(value) => write!(f, "io error: {value}"),
             Self::Json(value) => write!(f, "json error: {value}"),
             Self::Tool(value) => write!(f, "tool error: {value}"),
@@ -99,5 +110,29 @@ mod tests {
         );
         assert_eq!(Error::Closed.to_string(), "tool error: the browser connection is closed");
         assert_eq!(Error::Timeout("x").kind(), "timeout");
+    }
+
+    #[test]
+    fn a_code_is_the_kind_but_for_a_missing_chrome_which_reads_as_the_configuration_error_it_was() {
+        let io = std::io::Error::other("gone");
+        let json = serde_json::from_str::<u8>("x").unwrap_err();
+        for (error, code) in [
+            (Error::Config("x".into()), "config"),
+            (Error::Io(io), "io"),
+            (Error::Json(json), "json"),
+            (Error::Tool("x".into()), "tool"),
+            (Error::Cdp("x".into()), "tool"),
+            (Error::Closed, "tool"),
+            (Error::Protocol("x".into()), "protocol"),
+            (Error::DocumentChanged, "document-changed"),
+            (Error::Timeout("x"), "timeout"),
+            (Error::Limit { part: "x", limit: 1 }, "limit"),
+            (Error::Unacknowledged("x".into()), "unacknowledged"),
+        ] {
+            assert_eq!((error.code(), error.kind()), (code, code), "{error}");
+        }
+        let missing = Error::NoChrome("cannot find a stable Google Chrome".into());
+        assert_eq!((missing.code(), missing.kind()), ("no-browser", "config"));
+        assert_eq!(missing.to_string(), "configuration error: cannot find a stable Google Chrome");
     }
 }

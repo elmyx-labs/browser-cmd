@@ -7,6 +7,7 @@ pub(crate) mod command;
 pub(crate) mod doctor;
 pub(crate) mod help;
 pub(crate) mod http;
+pub(crate) mod report;
 pub(crate) mod server;
 pub(crate) mod trace;
 pub(crate) mod wire;

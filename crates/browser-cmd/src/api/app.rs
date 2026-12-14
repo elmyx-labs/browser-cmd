@@ -1,5 +1,6 @@
 //! Entry point: help, the version, one command against the warm daemon, or the daemon under `--serve [ADDR]`.
 
+use crate::api::report::{self, Report};
 use crate::api::{cli, command, help, http, server};
 use crate::{Error, Host, Result, Settings};
 use tokio::net::TcpListener;
@@ -7,28 +8,19 @@ use tokio::net::TcpListener;
 #[tokio::main(flavor = "current_thread")]
 pub async fn run() -> i32 {
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
+    let json = report::asked(&mut argv);
+    let mut report = Report::new(*json.as_ref().unwrap_or(&false));
     // An output flag before the command is as good as one after it.
     let flags = argv.iter().take_while(|arg| matches!(arg.as_str(), "--brief" | "--raw")).count();
     argv.rotate_left(flags);
-    if argv == ["--version"] {
-        println!("browser-cmd {}", http::BUILD);
-        return 0;
+    let done = match json {
+        Ok(_) => tokio::task::LocalSet::new().run_until(answer(&argv, &mut report)).await,
+        Err(error) => Err(error),
+    };
+    let named = argv.first().map_or("help", |name| name.trim_start_matches('-'));
+    if let Some(object) = report.finish(named, &done) {
+        println!("{object}");
     }
-    // Nothing asked: print help rather than start a browser.
-    if argv.is_empty()
-        || (command::find(&argv[0]).is_none() && argv.iter().any(|arg| arg == "--help" || arg == "-h"))
-    {
-        println!("{}", help::help());
-        return 0;
-    }
-    let done = tokio::task::LocalSet::new()
-        .run_until(async {
-            match argv.first().is_some_and(|arg| command::is_command(arg)) {
-                true => cli::run(&argv).await,
-                false => daemon(&argv).await,
-            }
-        })
-        .await;
     match done {
         Ok(()) => 0,
         Err(error) => {
@@ -36,6 +28,32 @@ pub async fn run() -> i32 {
             1
         }
     }
+}
+
+async fn answer(argv: &[String], report: &mut Report) -> Result<()> {
+    if argv == ["--version"] {
+        report.set("version", http::BUILD);
+        report.say(&format!("browser-cmd {}", http::BUILD));
+        return Ok(());
+    }
+    // Nothing asked: print help rather than start a browser.
+    if argv.is_empty()
+        || (command::find(&argv[0]).is_none() && argv.iter().any(|arg| arg == "--help" || arg == "-h"))
+    {
+        report.set("command", "help");
+        report.set("commands", command::CATALOGUE.iter().map(described).collect::<Vec<_>>());
+        report.say(&help::help());
+        return Ok(());
+    }
+    match argv.first().is_some_and(|arg| command::is_command(arg)) {
+        true => cli::run(argv, report).await,
+        false => daemon(argv, report).await,
+    }
+}
+
+/// A command as `--help --json` lists it.
+fn described(command: &command::Command) -> serde_json::Value {
+    serde_json::json!({ "name": command.name, "usage": command.usage, "about": command.about })
 }
 
 /// Where browser-cmd keeps what outlives a command: `~/.browser-cmd`.
@@ -46,7 +64,18 @@ pub(crate) fn home() -> std::path::PathBuf {
 /// The daemon's settings: its home under `$HOME`, its workspace the one its
 /// spawner is in, not the directory within it.
 pub(crate) fn settings() -> Result<Settings> {
-    Settings::from_env(&home(), &crate::workspace::root(&std::env::current_dir()?))
+    refusing_commands(Settings::from_env(&home(), &crate::workspace::root(&std::env::current_dir()?))?)
+}
+
+/// The settings, once every command they have the daemon refuse is one it runs:
+/// a misspelt name would otherwise refuse nothing and say nothing.
+fn refusing_commands(settings: Settings) -> Result<Settings> {
+    match settings.deny.iter().find(|name| command::find(name).is_none()) {
+        Some(unknown) => Err(Error::Config(format!(
+            "BROWSER_CMD_DENY names {unknown:?}, which is not a command the daemon runs; see --help"
+        ))),
+        None => Ok(settings),
+    }
 }
 
 /// What the daemon says outside any command — that it started, a panic, the
@@ -155,14 +184,20 @@ pub(crate) async fn check_browser_network(settings: &Settings, timeout: std::tim
         .map_err(|error| Error::Tool(format!("the default browser daemon requires a local TCP connection to Chrome DevTools on a dynamic port: {error}")))
 }
 
-async fn daemon(argv: &[String]) -> Result<()> {
+async fn daemon(argv: &[String], report: &mut Report) -> Result<()> {
     let named = match argv {
         [serve] if serve == "--serve" => crate::env::var("ADDR"),
         [serve, address] if serve == "--serve" => Some(address.clone()),
         [name, ..] if !name.starts_with('-') => {
-            return Err(Error::Config(format!("unknown command {name}; see --help")));
+            let unknown = Error::Config(format!("unknown command {name}; see --help"));
+            report.fail("unknown-command", &unknown);
+            return Err(unknown);
         }
-        _ => return Err(Error::Config(format!("unexpected arguments: {}; see --help", argv.join(" ")))),
+        _ => {
+            let unexpected = Error::Config(format!("unexpected arguments: {}; see --help", argv.join(" ")));
+            report.fail("bad-arguments", &unexpected);
+            return Err(unexpected);
+        }
     };
     crate::env::check()?;
     crate::api::client::may_start_browser()?;
@@ -209,6 +244,19 @@ fn stop_idle(settings: &Settings) -> Option<std::time::Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_told_to_refuse_a_command_it_does_not_run_does_not_start() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = Settings::new(temp.path(), temp.path());
+        settings.deny = vec!["eval".into(), "cdp".into(), "upload".into()];
+        assert!(refusing_commands(settings.clone()).is_ok());
+        for unknown in ["evaluate", "batch", "Eval"] {
+            settings.deny = vec!["eval".into(), unknown.into()];
+            let refused = refusing_commands(settings.clone()).unwrap_err().to_string();
+            assert!(refused.contains("BROWSER_CMD_DENY") && refused.contains(unknown), "{refused}");
+        }
+    }
 
     #[test]
     fn only_an_own_headless_chrome_stops_by_default_once_unused() {

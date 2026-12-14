@@ -1,6 +1,6 @@
-//! The browser contexts a session owns after clean retries: the clean retry
-//! itself, the current context kept across a replaced browser, the earlier
-//! ones disposed once no tab lives there.
+//! The browser contexts a session owns: the one an isolated session keeps all
+//! its tabs in, the clean retry into a new one, the current context kept
+//! across a replaced browser, the earlier ones disposed once no tab lives there.
 
 use std::rc::Rc;
 
@@ -39,16 +39,23 @@ impl Book {
     /// Take the contexts of this session's own to the browser's connection
     /// before naming one to it: each the browser still has, rebound; an
     /// earlier one it no longer has, forgotten; the current one, replaced by a
-    /// new empty one, which is said.
+    /// new empty one, which is said. An isolated session with none yet is
+    /// given its own.
     pub(crate) async fn reconcile(&mut self, shared: &Rc<Shared>) -> Result<()> {
         self.rebind(shared).await?;
-        let Some(context) = &self.context else { return Ok(()) };
-        if let Some(context) = rebound(shared, context).await? {
-            self.context = Some(context);
+        let rebound = match &self.context {
+            Some(context) => rebound(shared, context).await?,
+            None if self.isolated => None,
+            None => return Ok(()),
+        };
+        let lost = self.context.is_some() && rebound.is_none();
+        self.context = match rebound {
+            Some(context) => Some(context),
+            None => Some(BrowserContext::new(shared.cdp.clone(), shared.cdp.create_browser_context().await?)),
+        };
+        if !lost {
             return Ok(());
         }
-        let id = shared.cdp.create_browser_context().await?;
-        self.context = Some(BrowserContext::new(shared.cdp.clone(), id));
         Err(Error::Tool(
             "previous isolated context is unavailable; a new empty isolated context was created. Prior \
              in-memory sign-in state was not restored. Take a fresh observation or navigate explicitly"
@@ -98,6 +105,17 @@ impl Book {
             disposed = true;
         }
         Ok(disposed)
+    }
+
+    /// An isolated session let go for idleness: its contexts go with it, their
+    /// cookies and tabs too, without waiting to hear it; one a kept tab lives
+    /// in stays, as it does when the session is closed.
+    pub(crate) fn abandon_contexts(&self) {
+        let kept = |entry: &Entry| entry.kept.is_some();
+        let owned = self.context.iter().chain(&self.retired).filter(|_| self.isolated);
+        for context in owned.filter(|context| !self.lives(context, kept)) {
+            context.cdp.abandon_browser_context(context);
+        }
     }
 
     fn disposable(&self, context: &BrowserContext, stays: impl Fn(&Entry) -> bool) -> bool {

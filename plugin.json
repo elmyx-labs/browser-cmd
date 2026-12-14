@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "browser-cmd",
+  "version": "0.2.0",
+  "description": "A real Chrome for AI agents, driven from the shell: the operating skill for browser-cmd.",
+  "author": {
+    "name": "elmyx-labs"
+  },
+  "homepage": "https://github.com/elmyx-labs/browser-cmd",
+  "repository": "https://github.com/elmyx-labs/browser-cmd",
+  "license": "Apache-2.0"
+}

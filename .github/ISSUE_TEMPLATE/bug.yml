@@ -1,0 +1,25 @@
+name: Bug report
+description: A command that failed, hung, or did something other than it said
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: The command you ran, what it printed, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: browser-cmd doctor
+      description: The output of `browser-cmd doctor`. It names the build, the Chrome and the daemon.
+      render: text
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Agent
+      description: The agent that ran browser-cmd, with its version, if one did.
+  - type: textarea
+    attributes:
+      label: Trace
+      description: A failed command leaves a trace under `.browser-cmd/traces/`. Attach it if it holds nothing private.

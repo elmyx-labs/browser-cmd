@@ -13,6 +13,13 @@ use crate::{Error, Result};
 
 pub(crate) async fn upload(session: &mut Session, args: Value) -> Result<String> {
     let args = args!(args, Args { r#ref: String, path: String });
+    if session.settings().remote() {
+        return Err(Error::Tool(
+            "upload is not available on a remote browser: the one BROWSER_CMD_CDP names is on another machine \
+             and cannot read this machine's files"
+                .into(),
+        ));
+    }
     let node = session.node(&args.r#ref)?;
     let path = inside(&session.settings().workspace, &args.path)?;
     let tab = session.current().await?;
@@ -80,7 +87,18 @@ fn inside(workspace: &std::path::Path, path: &str) -> Result<std::path::PathBuf>
 
 #[cfg(test)]
 mod upload_tests {
-    use super::inside;
+    use super::{inside, upload};
+
+    #[tokio::test]
+    async fn a_browser_on_another_machine_is_not_handed_a_path_on_this_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = crate::Settings::new(temp.path(), temp.path());
+        settings.attach = Some("wss://browser.test/session?apiKey=s3cret".into());
+        let mut session = crate::Host::new(settings).session();
+        let args = serde_json::json!({ "ref": "@e1", "path": "a.txt" });
+        let refused = upload(&mut session, args).await.unwrap_err().to_string();
+        assert!(refused.contains("not available on a remote browser"), "{refused}");
+    }
 
     #[test]
     fn a_file_outside_the_workspace_is_not_uploaded_however_it_is_spelled() {

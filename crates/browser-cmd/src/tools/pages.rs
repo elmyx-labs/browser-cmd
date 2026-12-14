@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::browser::host::Shared;
+use crate::chrome::events::Note;
 use crate::chrome::tab::Tab;
 use crate::input::hand::Hand;
 use crate::page::navigation::{Landing, navigate};
@@ -46,9 +47,10 @@ pub(crate) async fn pages(session: &mut Session, args: Value) -> Result<String> 
     if args.urls.is_empty() || args.urls.len() > MAX_PAGES {
         return Err(Error::Config(format!("pages takes 1 to {MAX_PAGES} URLs")));
     }
-    let urls = args.urls.iter().map(|url| web_url(url)).collect::<Result<Vec<_>>>()?;
     let host = session.host.clone();
     let settings = host.settings();
+    let urls: Vec<url::Url> =
+        args.urls.iter().map(|url| settings.opens(web_url(url)?)).collect::<Result<_>>()?;
     let shared = host.shared().await?;
     session.book.reconcile(&shared).await?;
     let each = args.max_bytes.unwrap_or(PAGE_BYTES).min(settings.limits.page_text / urls.len()).max(200);
@@ -142,7 +144,16 @@ async fn read(
 ) -> Result<(String, String, TabStatus, String, String)> {
     match navigate(tab, url, settings.waits.navigate).await? {
         Landing::Committed => {}
-        Landing::Failed(reason) => return Err(Error::Tool(format!("navigation failed: {reason}"))),
+        Landing::Failed(reason) => {
+            // A redirect stopped at the sites allowed says so; the tab closes with its other notes.
+            let notes = tab.cdp.events().take_notes(&tab.session, &tab.target);
+            let stopped: String = notes
+                .iter()
+                .filter(|note| matches!(note, Note::Outside { .. }))
+                .map(|note| format!(". {}", crate::session::notes::event(note)))
+                .collect();
+            return Err(Error::Tool(format!("navigation failed: {reason}{stopped}")));
+        }
         Landing::NoAnswer => {
             let wait = settings.waits.navigate.as_secs();
             return Err(Error::Tool(format!("did not start answering within {wait} s")));

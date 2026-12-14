@@ -47,6 +47,41 @@
   enabled, a tab selected or a menu expanded changed no value, so the reply counted them unchanged and a
   `snapshot` was needed to see them.
 
+Getting browser-cmd, and giving it to an agent.
+
+- `npm install -g @elmyx-labs/browser-cmd` (and `npx`) installs the release binary for the platform;
+  `cargo install --locked browser-cmd` builds it from crates.io.
+- The skill is `skills/browser-cmd/SKILL.md` at the repository root, where `npx skills add
+  elmyx-labs/browser-cmd` and every host's plugin format look for it. The repository is a plugin for Claude
+  Code, Codex, Hermes and Goose, an extension for Gemini CLI and a package for Pi.
+- The installers also give the skill to Gemini CLI, opencode, Goose and Hermes when they are installed.
+
+What a person signed in to.
+
+- `state save FILE` writes the browser's cookies and the localStorage of the session's open tabs to a file
+  in the workspace, in Playwright's storageState format and readable by its owner only; `state load FILE`
+  puts them back, so a sign-in made once in a window or in your own Chrome is there headless, on another
+  machine or profile. `site=HOST` holds either to named hosts, and from your own Chrome only named hosts, or
+  those in `BROWSER_CMD_SITES`, are ever written.
+
+Where the agent may go, and what it may run.
+
+- `BROWSER_CMD_SITES_ONLY` keeps the agent's tabs on the sites named in `BROWSER_CMD_SITES`: an address
+  outside them is refused, and a link, form, script, redirect or new window that leaves is stopped before
+  the request is sent and said in the reply. `BROWSER_CMD_DENY` names commands the daemon refuses.
+- A page that writes `<browser-state>` or `</browser>` in any case or spacing no longer reads as a block of
+  ours.
+- In your own Chrome you get five minutes to click Allow and are asked once: the command says at once that
+  it is waiting, and a later one joins the wait.
+
+For a program that wraps the CLI.
+
+- `--json`, before or after the arguments, or `BROWSER_CMD_JSON=1`, prints one JSON object in place of the
+  text: `ok`, the command, the text as `output`, the active tab with its URL and title, every ref of the
+  page state as `elements`, the `files` the command saved, and on failure an `error` with a stable `code`
+  (`element-not-found`, `site-not-allowed`, `busy`, `daemon-unreachable`, `unacknowledged`, …). `batch`
+  answers with one object holding one for each line. Without the flag every command prints what it printed.
+
 ## 0.2.0
 
 What surrounds the commands: telling builds apart, releasing, and finding out what went wrong.

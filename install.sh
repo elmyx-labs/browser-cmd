@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs the browser-cmd binary from GitHub Releases, checked against the release's SHA256SUMS, and its
-# agent skill for every coding agent found on this machine (Claude Code, Codex, Pi).
+# agent skill for every coding agent found on this machine (Claude Code, Codex, Pi, Gemini CLI, opencode,
+# Goose, Hermes).
 set -eu
 
 REPO=elmyx-labs/browser-cmd
@@ -12,7 +13,8 @@ usage() {
 Usage: install.sh [--no-skills]
 
 Installs browser-cmd into \$BROWSER_CMD_INSTALL_DIR (default ~/.local/bin) and the browser-cmd skill
-into ~/.claude/skills (Claude Code) and ~/.agents/skills (Codex, Pi) when those agents are installed.
+into ~/.claude/skills (Claude Code), ~/.agents/skills (Codex, Pi, Gemini CLI, opencode, Goose) and
+~/.hermes/skills (Hermes) when those agents are installed.
 \$BROWSER_CMD_INSTALL_VERSION picks a release tag such as v0.1.0 (default: the latest).
 
   --no-skills   install only the binary
@@ -93,25 +95,35 @@ case :$PATH: in
 *) echo "Add $BIN_DIR to your PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
 
-# The skill goes where each agent on this machine reads skills: Claude Code in ~/.claude/skills,
-# Codex and Pi in ~/.agents/skills. An agent whose directory is absent is not installed here.
+# The skill goes where each agent on this machine reads skills: Claude Code in ~/.claude/skills, Hermes
+# in ~/.hermes/skills, the others in ~/.agents/skills. An agent whose directory is absent is not
+# installed here.
 if [ $skills = 1 ]; then
 	skill=$unpacked/skills/browser-cmd/SKILL.md
 	installed=
 	if [ -d "$HOME/.claude" ]; then
 		put "$skill" "$HOME/.claude/skills/browser-cmd" SKILL.md
-		installed="$installed Claude Code (/browser-cmd)"
+		installed="$installed, Claude Code (/browser-cmd)"
 	fi
-	if [ -d "$HOME/.codex" ] || [ -d "$HOME/.pi" ] || [ -d "$HOME/.agents" ]; then
+	shared=
+	[ -d "$HOME/.codex" ] && shared="$shared, Codex (\$browser-cmd)"
+	[ -d "$HOME/.pi" ] && shared="$shared, Pi (/skill:browser-cmd)"
+	[ -d "$HOME/.gemini" ] && shared="$shared, Gemini CLI"
+	[ -d "$HOME/.config/opencode" ] && shared="$shared, opencode"
+	[ -d "$HOME/.config/goose" ] && shared="$shared, Goose"
+	if [ -n "$shared" ] || [ -d "$HOME/.agents" ]; then
 		put "$skill" "$HOME/.agents/skills/browser-cmd" SKILL.md
-		[ -d "$HOME/.codex" ] && installed="$installed Codex (\$browser-cmd)"
-		[ -d "$HOME/.pi" ] && installed="$installed Pi (/skill:browser-cmd)"
+		installed="$installed$shared"
+	fi
+	if [ -d "$HOME/.hermes" ]; then
+		put "$skill" "$HOME/.hermes/skills/browser-cmd" SKILL.md
+		installed="$installed, Hermes"
 	fi
 	if [ -n "$installed" ]; then
-		echo "Installed the browser-cmd skill for:$installed"
+		echo "Installed the browser-cmd skill for: ${installed#, }"
 		echo "A new session sees it; a running one may need /reload-skills (Claude Code) or /reload (Pi)."
 	else
-		echo "No coding agent found (~/.claude, ~/.codex, ~/.pi); the skill is skills/browser-cmd/SKILL.md in the release archive."
+		echo "No coding agent found; the skill is skills/browser-cmd/SKILL.md in the release archive."
 	fi
 fi
 

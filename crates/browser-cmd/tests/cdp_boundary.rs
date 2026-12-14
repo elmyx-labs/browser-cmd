@@ -16,6 +16,16 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "chrome/tab.rs",
         &["Target.*", "Page.enable", "Page.getFrameTree", "Emulation.setFocusEmulationEnabled"],
     ),
+    (
+        "chrome/boundary.rs",
+        &[
+            "Network.enable",
+            "Network.setBypassServiceWorker",
+            "Fetch.enable",
+            "Fetch.continueRequest",
+            "Fetch.failRequest",
+        ],
+    ),
     ("chrome/launch/", &["Browser.close"]),
     ("browser/host.rs", &["Browser.close"]),
     (
@@ -31,6 +41,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "Page.javascriptDialogOpening",
             "Page.fileChooserOpened",
             "Page.handleJavaScriptDialog",
+            "Fetch.requestPaused",
+            "Fetch.fulfillRequest",
+            "Target.closeTarget",
             "Network.requestWillBeSent",
             "Network.responseReceived",
             "Network.loadingFinished",
@@ -79,6 +92,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("page/snapshot/capture.rs", &["Accessibility.getFullAXTree"]),
+    ("page/storage.rs", &["Fetch.enable"]),
     ("page/canvas.rs", &["Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate"]),
     (
         "browser/prepare.rs",

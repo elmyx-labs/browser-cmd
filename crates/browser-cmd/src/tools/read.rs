@@ -44,8 +44,8 @@ pub(crate) async fn snapshot(session: &mut Session, args: Value) -> Result<Strin
     // there to search, and the head is what fits beside everything else.
     let limits = &session.settings().limits;
     if state.len() > limits.state {
-        let saved = crate::workspace::spill(session.settings(), "snapshot", "txt", 1, state.as_bytes());
-        if let Ok((path, _)) = saved {
+        let saved = session.output.spill(session.settings(), "snapshot", "txt", state.as_bytes());
+        if let Ok(path) = saved {
             let head = crate::text::head_lines(&state, limits.state);
             return Ok(bounded_state(
                 format!(
@@ -172,10 +172,10 @@ pub(crate) async fn text(session: &mut Session, args: Value) -> Result<String> {
             let end = from + shown.len();
             // The first cut page is saved whole, once; reading on uses `from=`.
             let spilled = (end < text.len() && from == 0 && args.max_bytes.is_none())
-                .then(|| crate::workspace::spill(session.settings(), "text", "txt", 1, text.as_bytes()))
+                .then(|| session.output.spill(session.settings(), "text", "txt", text.as_bytes()))
                 .and_then(Result::ok);
             let more = match (end < text.len(), spilled) {
-                (true, Some((path, _))) => format!(
+                (true, Some(path)) => format!(
                     "\n[bytes {from}-{end} of {}; text from={end} continues; the whole text is saved to {}]",
                     text.len(),
                     path.display()

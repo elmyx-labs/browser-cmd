@@ -57,7 +57,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: The plugin version is the crate version
-        run: test "$(jq -r .version plugin/.claude-plugin/plugin.json)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+      - name: Every manifest carries the crate version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          for manifest in .claude-plugin/plugin.json plugin.json gemini-extension.json package.json; do
+            test "$(jq -r .version "$manifest")" = "$version" || { echo "$manifest is not $version"; exit 1; }
+          done
+          jq -e --arg v "$version" '.optionalDependencies | all(. == $v)' package.json
+      - name: The npm launcher and the platform packages script are valid
+        run: node --check npm/browser-cmd.js && sh -n npm/platform-packages.sh
       - name: The installer is valid POSIX sh
         run: sh -n install.sh

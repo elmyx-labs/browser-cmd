@@ -18,11 +18,14 @@ browser-cmd --serve [ADDR]       run the daemon in the foreground (default: 127.
 browser-cmd --help               the command catalogue
 browser-cmd <command> --help     one command's syntax
 browser-cmd --version            the version, and the commit it was built from
+browser-cmd … --json             one JSON object on stdout instead of the text, for a program
 ```
 
 The first command starts the daemon in the background when nothing answers at `BROWSER_CMD_ADDR`. The
 daemon holds one Chrome and one session per caller: by default one per workspace (the git work tree
-around the working directory), or the one named by `BROWSER_CMD_SESSION`.
+around the working directory), or the one named by `BROWSER_CMD_SESSION`. Sessions share the browser's
+cookies unless `BROWSER_CMD_ISOLATED=1` gives one
+[cookies of its own](configuration.md#a-session-with-cookies-of-its-own).
 
 ### Arguments
 
@@ -48,6 +51,8 @@ around the working directory), or the one named by `BROWSER_CMD_SESSION`.
   reason on stderr as `browser-cmd: …`, and writes a trace to `.browser-cmd/traces/` in the working
   directory (unless `BROWSER_CMD_NO_TRACE=1`). A command whose outcome is unknown says
   `status=unknown`: check the page before repeating it.
+- `--json`, before or after the arguments, or `BROWSER_CMD_JSON=1`, prints one JSON object instead of the
+  text: see [JSON output](#json-output).
 
 ### batch
 
@@ -63,6 +68,66 @@ click "More information"
 text max_bytes=2000
 EOF
 ```
+
+### JSON output
+
+For a program that wraps the CLI (an MCP server, an agent extension, a script). `--json`, among the
+output flags before or after the arguments, or `BROWSER_CMD_JSON=1`, makes every invocation print exactly
+one JSON object on one line of stdout, and nothing else there. The exit status, what stderr says and the
+failure trace stay as they are without it; so does the text, which is the object's `output`.
+
+```sh
+browser-cmd click "Add to basket" --json
+```
+
+```json
+{"command":"click","elements":[{"name":"Add to basket","ref":"@e1a.4","role":"button"},{"name":"Basket (1)","ref":"@e1a.9","role":"link"}],"ok":true,"output":"Clicked.\n<browser-state trusted=\"no\">\n…\n</browser-state>","tab":"t1","title":"Shop","url":"https://shop.example/"}
+```
+
+A field that does not apply is absent, never `null`; the order of the fields is not part of the format.
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `ok` | boolean | always | Whether the invocation succeeded: `true` exactly when the exit status is 0. |
+| `command` | string | always | The command as typed (`click`, `back`, `status`, `batch`); `version` for `--version`, `help` for the catalogue. |
+| `output` | string | when it printed anything | What the invocation prints on stdout without `--json`, unchanged but for the final newline: the result, the page state, the error with the page after it. `--brief` and `--raw` shape it as they shape the text. Pass it to a model as it is. |
+| `error` | object | when `ok` is `false` | `code`, one of the [error codes](#error-codes), and `message`, the reason stderr gives after `browser-cmd: `: the first paragraph of a failed command's output, or the client's own error. |
+| `tab` | string | when the session has an active tab after the command | Its handle (`t1`). |
+| `url`, `title` | string | with `tab`, while the browser answers | Where the browser says the tab is, whole, and its title. |
+| `elements` | array | when the command captured the page state | Every ref that state holds, in page order, each as `{"ref": "@e1a.4", "role": "button", "name": "Add to basket"}`: a `ref` is passed as it is to the next command. It is the whole list even when `output` shows only what changed, was cut short, or shows one part (`snapshot @ref`); a failure that ends with the page has it too. Absent when the command captured no state (`eval`, `console`, …). |
+| `files` | array of strings | when any were saved | Absolute paths of the files the invocation wrote: screenshots, a page's PDF, a long text, value or tree kept whole, finished downloads, and the trace of a failure. |
+| `results` | array | `batch`, when a line ran | One such object for each line that ran, in order. A failed batch's `error` is the failed line's, and its `output` says which lines are done and which did not run. |
+| `version` | string | `--version` | The version, and the commit it was built from. |
+| `commands` | array | `--help` | The catalogue: `{"name", "usage", "about"}` for each browser command. |
+| `usage`, `about` | string | `<command> --help` | That command's syntax and description. |
+
+`status`, `doctor`, `restart` and `stop` answer with `ok`, `command` and their lines as `output`. In a
+batch `--json` belongs to the invocation, not to a line.
+
+#### Error codes
+
+A code is stable; the wording of a message is not. The last eight are the kind of the underlying error,
+which stderr names as `kind=`; the others are a kind told apart further.
+
+| Code | Meaning | Did anything happen in the browser? |
+| --- | --- | --- |
+| `unknown-command` | The first word is not a command. | No. |
+| `bad-arguments` | The arguments do not fit the command's syntax; the message ends with the usage line. | No. |
+| `daemon-unreachable` | No daemon answers and none could be started: `BROWSER_CMD_NO_SPAWN`, a remote daemon that is down, a port taken by another program, a daemon that exited or did not come up in time. | No. |
+| `no-browser` | No stable Google Chrome was found to launch. | No. |
+| `busy` | Not started: an earlier command in the same session was still running when the deadline came. | Not by this command; look at the page before going on. |
+| `session-limit` | Not started: the daemon holds as many sessions as it allows; `close` one. | No. |
+| `session-mismatch` | Not started: the session was opened with `BROWSER_CMD_ISOLATED` and this command does not ask for it, or the other way round; `close` the session or use another `BROWSER_CMD_SESSION`. | No. |
+| `command-refused` | Not started: `BROWSER_CMD_DENY` names this command on the daemon. | No. |
+| `site-not-allowed` | The command acts on a page outside `BROWSER_CMD_SITES`. | No. |
+| `element-not-found` | The ref or name does not address one element of the current page: unknown, from a page that is gone, re-rendered, or shared by several elements. `elements` has the refs to choose from. | No. |
+| `unacknowledged` | The outcome is unknown: the browser was told and never answered, or the command was still running at the daemon's deadline and goes on in the background. | Possibly: look at the page before repeating it. |
+| `timeout` | A wait ran out: the condition of `wait`, a page that did not answer in time, or the client's own deadline for the command (`BROWSER_CMD_RPC_SECS`), after which the command may still be running. | As `output` says; unknown when there is no `output`. |
+| `tool` | The command ran and could not do what was asked; `output` says why and, after an action, ends with the page. This is also a value of the wrong type for an option. | As `output` says. |
+| `config` | A setting, a config file or an argument's value was refused. | No. |
+| `document-changed` | The page re-rendered while its state was being captured; read again. | As `output` says. |
+| `limit` | The request or the answer exceeds a size limit. | No, when it is the request. |
+| `io`, `protocol`, `json` | The connection to the daemon failed or its answer could not be read. | Unknown once the command was sent: look at the page. |
 
 ## Browser commands
 
@@ -234,6 +299,14 @@ browser-cmd upload ref=@ref path=PATH
 
 Attach a file from the workspace to a file input, by the ref of the input or of the button that opens its file chooser.
 
+### state
+
+```
+browser-cmd state save|load FILE [site=HOST…]
+```
+
+Save the browser's sign-ins to a file in the workspace, or load them from one. save writes the browser's cookies and the localStorage of the pages this session's tabs are on, as Playwright's storageState JSON, readable by its owner only; load sets those cookies and puts each origin's localStorage in place before a tab next loads it. So a sign-in made once in a window, or in your own Chrome, is there headless, on another machine or profile. site=HOST, which may be repeated, holds either to those hosts and their subdomains — name the domain the cookies are set on — and saving from a person's own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and names their hosts, never a value; the file is the sign-in itself.
+
 ### eval
 
 ```
@@ -295,8 +368,8 @@ End this session: close its tabs, give back borrowed ones, and leave kept ones o
 | `tab unkeep [tN]` | Undo `keep`. |
 | `tab check` | Look at every tab now and save a screenshot of each kept one; reopens nothing. |
 | `tab tidy` | Close the tabs that are not kept. |
-| `tab use N\|ID\|active` | Borrow a tab no session holds, such as one a person opened, `active` the one in front of them; it is never closed. |
+| `tab use N\|ID\|active` | Borrow a tab no session holds, such as one a person opened, `active` the one in front of them; it is never closed, and stays in the browser context it is in even when the session has one of its own. |
 | `tab give tN to=SESSION` | Hand a tab to another session. |
-| `tab restore [tN]` | Reopen a kept tab listed `gone (earlier run)` after the daemon restarted. |
+| `tab restore [tN]` | Reopen a kept tab listed `gone (earlier run)` after the daemon restarted; an isolated session's comes back in its new context, signed out. |
 
 `action=`, `id=`, `url=`, `label=` and `to=` say the same as pairs.

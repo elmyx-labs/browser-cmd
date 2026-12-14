@@ -1,10 +1,26 @@
 {
-  "name": "browser-cmd",
+  "name": "@elmyx-labs/browser-cmd",
   "version": "0.2.0",
-  "private": true,
-  "description": "The browser-cmd agent skill as a Pi package (pi install git:github.com/elmyx-labs/browser-cmd); the binary comes from install.sh.",
-  "keywords": ["pi-package"],
+  "description": "A real Chrome for AI agents, driven from the shell.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/elmyx-labs/browser-cmd",
+  "repository": "github:elmyx-labs/browser-cmd",
+  "keywords": ["browser", "chrome", "cdp", "agent", "cli", "agent-skill", "pi-package"],
+  "bin": {
+    "browser-cmd": "npm/browser-cmd.js"
+  },
+  "files": ["npm/browser-cmd.js", "skills", "LICENSE", "README.md"],
+  "optionalDependencies": {
+    "@elmyx-labs/browser-cmd-darwin-arm64": "0.2.0",
+    "@elmyx-labs/browser-cmd-darwin-x64": "0.2.0",
+    "@elmyx-labs/browser-cmd-linux-arm64": "0.2.0",
+    "@elmyx-labs/browser-cmd-linux-x64": "0.2.0",
+    "@elmyx-labs/browser-cmd-win32-x64": "0.2.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "pi": {
-    "skills": ["./plugin/skills"]
+    "skills": ["./skills"]
   }
 }

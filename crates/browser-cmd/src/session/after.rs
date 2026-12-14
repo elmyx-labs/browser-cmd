@@ -1,6 +1,7 @@
 //! What every action ends with: settling, walls, overlays, refusals, PDFs, what
 //! the page draws, and the tab's state with whatever the page newly says.
 
+use crate::chrome::events::Note;
 use crate::chrome::tab::Tab;
 use crate::page::overlay::{Overlay, over_the_page};
 use crate::session::land::{Landed, land};
@@ -8,7 +9,7 @@ use crate::session::pdf::saved_pdf;
 use crate::session::state::State;
 use crate::session::visual::visual;
 use crate::session::{Session, notes};
-use crate::text::fence::bounded_state;
+use crate::text::fence::{bounded_state, inert};
 use crate::{Error, Result};
 
 /// How many times a state is captured again when the page re-rendered under the capture.
@@ -18,8 +19,12 @@ const RECAPTURES: usize = 2;
 async fn settle_notes(session: &mut Session, tab: &Tab) -> (Landed, Vec<String>, Option<Overlay>) {
     let host = session.host.clone();
     let landed = land(&mut session.document.world, tab, &host.settings().waits, &mut session.hand).await;
-    let mut notes: Vec<String> =
-        tab.cdp.events().take_notes(&tab.session, &tab.target).iter().map(notes::event).collect();
+    let events = tab.cdp.events().take_notes(&tab.session, &tab.target);
+    session.output.saved.borrow_mut().extend(events.iter().filter_map(|note| match note {
+        Note::Download { completed: true, record } => record["browserPath"].as_str().map(Into::into),
+        _ => None,
+    }));
+    let mut notes: Vec<String> = events.iter().map(notes::event).collect();
     notes.extend(landed.said.clone());
     let over = over_the_page(&mut session.document.world, tab).await;
     (landed, notes, over)
@@ -82,5 +87,8 @@ pub(crate) async fn after(session: &mut Session, tab: &Tab, action: &str) -> Res
     notes.extend(visual(session, tab, empty).await);
     let capped = notes::capped(landed.settled).map_or_else(String::new, |warning| format!(" {warning}"));
     let notes = notes.iter().map(|note| format!("\n{note}")).collect::<String>();
-    Ok(format!("{action}.{capped}{notes}\n{}", bounded_state(state, session.settings().limits.state)))
+    // The action line and the notes quote the page too — a name, a dialog's
+    // words — outside the block, where a tag of ours would read as one.
+    let said = inert(&format!("{action}.{capped}{notes}"));
+    Ok(format!("{said}\n{}", bounded_state(state, session.settings().limits.state)))
 }

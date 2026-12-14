@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use tokio::io::AsyncWriteExt;
 
 use crate::api::http::{self, ENDPOINT, Limits, SERVER, SESSION_HEADER};
-use crate::api::wire::Request;
+use crate::api::wire::{ALLOW, AWAITS_PERSON, Request};
 use crate::session::Session;
 use crate::{Error, Host, Outcome, Result};
 
@@ -195,9 +195,9 @@ async fn dispatch(
 ) -> String {
     let refuse = |status: &str| respond(&state.limits, status, None, String::new());
     // A command that was not started says so and why: nothing happened in the browser.
-    let not_started = |why: String| {
-        let outcome = Outcome::failed(format!("Error: not started, so nothing was done: {why}"), "tool");
-        answer(&state.limits, None, &outcome)
+    let not_started = |code: &str, why: String| {
+        let failed = Outcome::failed(format!("Error: not started, so nothing was done: {why}"), "tool");
+        answer(&state.limits, None, &Outcome { code: Some(code.into()), ..failed })
     };
     let Ok(asked) = serde_json::from_slice::<Request>(body) else {
         return refuse("400 Bad Request");
@@ -207,9 +207,32 @@ async fn dispatch(
         let stopping = Outcome { ok: true, output: "stopping".into(), ..Outcome::default() };
         return answer(&state.limits, None, &stopping);
     }
+    if asked.command == AWAITS_PERSON {
+        let awaits = Outcome { ok: state.host.awaits_person(), ..Outcome::default() };
+        return answer(&state.limits, None, &awaits);
+    }
+    // A command that outlasts its deadline while a person has yet to let the
+    // daemon into their Chrome is waiting for them, which its caller can act on.
+    let allow = || match state.host.awaits_person() {
+        true => format!(
+            " It is still {ALLOW}: ask them to, then run the command again. The wait goes on meanwhile, \
+             and restarting the daemon would only make Chrome ask again."
+        ),
+        false => String::new(),
+    };
     let Some(command) = crate::api::command::find(&asked.command) else {
         return refuse("404 Not Found");
     };
+    if state.host.settings().deny.iter().any(|denied| denied == command.name) {
+        return not_started(
+            "command-refused",
+            format!(
+                "this daemon refuses {}: BROWSER_CMD_DENY (deny in config.toml) names it. It is not lifted \
+                 from a command; whoever set it changes it there and runs `browser-cmd restart`",
+                command.name
+            ),
+        );
+    }
     // A client names its own session, so a ref taken by one command
     // process resolves in the next while that session is alive.
     let Some(id) = named else {
@@ -217,20 +240,23 @@ async fn dispatch(
     };
     // A request that waited behind the `close` ending its session opens a new one under the name.
     let finished = loop {
-        let Some(session) = open(state, &id) else {
-            return not_started(format!(
-                "the daemon already holds {} sessions; `close` one that is done with",
-                state.limits.sessions
-            ));
+        let Some(session) = open(state, &id, asked.isolated) else {
+            return not_started(
+                "session-limit",
+                format!(
+                    "the daemon already holds {} sessions; `close` one that is done with",
+                    state.limits.sessions
+                ),
+            );
         };
         // The command runs in a task of its own, so its caller can be
         // answered at the deadline while it finishes: dropping it
         // mid-key/gesture would not undo the browser-side effect.
         let (begun, began) = tokio::sync::oneshot::channel();
         let (done, finished) = tokio::sync::oneshot::channel();
-        let worker = (state.clone(), id.clone(), asked.args.clone());
+        let worker = (state.clone(), id.clone(), asked.args.clone(), asked.detailed, asked.isolated);
         tokio::task::spawn_local(async move {
-            let (state, id, args) = worker;
+            let (state, id, args, detailed, isolated) = worker;
             // A queued request that expires has not started its operation.
             let Ok(mut handler) = tokio::time::timeout_at(request_deadline, session.lock()).await else {
                 return;
@@ -240,8 +266,14 @@ async fn dispatch(
             // command never starts after it was refused.
             if begun.send(current).is_ok() && current {
                 let acting = command.acts(&args);
-                let outcome =
-                    handler.perform(command.name, command.changing, acting, command.run, args).await;
+                let outcome = match handler.book.isolated == isolated || command.name == "close" {
+                    true => {
+                        handler
+                            .perform(command.name, command.changing, acting, command.run, args, detailed)
+                            .await
+                    }
+                    false => mismatch(&id, isolated),
+                };
                 if handler.ended {
                     state.sessions.borrow_mut().remove(&id);
                 }
@@ -252,11 +284,16 @@ async fn dispatch(
             Ok(Ok(true)) => break finished,
             Ok(Ok(false)) => {}
             _ => {
-                return not_started(format!(
-                    "an earlier command in session {id} was still running after {:.0} s. Look at the page \
-                     before going on",
-                    (request_deadline - started).as_secs_f64()
-                ));
+                return not_started(
+                    "busy",
+                    format!(
+                        "an earlier command in session {id} was still running after {:.0} s. Look at the page \
+                     before going on{}{}",
+                        (request_deadline - started).as_secs_f64(),
+                        if state.host.awaits_person() { "." } else { "" },
+                        allow()
+                    ),
+                );
             }
         }
     };
@@ -265,9 +302,10 @@ async fn dispatch(
         _ => Outcome::failed(
             format!(
                 "Error: outcome unknown: {} was still running at the daemon's {:.0} s deadline and \
-                 goes on in the background. Look at the page before repeating it.",
+                 goes on in the background. Look at the page before repeating it.{}",
                 command.name,
-                (request_deadline - started).as_secs_f64()
+                (request_deadline - started).as_secs_f64(),
+                allow()
             ),
             "unacknowledged",
         ),
@@ -275,14 +313,41 @@ async fn dispatch(
     answer(&state.limits, Some(&id), &outcome)
 }
 
-/// The session a name holds, opened on its first request; none when every
-/// slot is taken. A session idle past its time, and not waited on, is let go
-/// with what it held.
-fn open(state: &Rc<ServerState>, id: &str) -> Option<Rc<tokio::sync::Mutex<Session>>> {
+/// What a command is answered when it asks for cookies of the session's own
+/// (`BROWSER_CMD_ISOLATED`) in a session that shares the profile's, or the
+/// other way round: a session is one or the other from its first command, and
+/// its tabs are not moved between the two.
+fn mismatch(id: &str, isolated: bool) -> Outcome {
+    let (has, asks) = match isolated {
+        true => ("shared the browser profile's cookies", "asks for cookies of its own"),
+        false => ("kept cookies of its own", "does not ask for that"),
+    };
+    let failed = Outcome::failed(
+        format!(
+            "Error: not started, so nothing was done: session {id} has {has} since its first command, and \
+             this command {asks} (BROWSER_CMD_ISOLATED). Its tabs are not moved between the two: `close` \
+             the session and run the command again, or use another BROWSER_CMD_SESSION"
+        ),
+        "tool",
+    );
+    Outcome { code: Some("session-mismatch".into()), ..failed }
+}
+
+/// The session a name holds, opened on its first request, `isolated` when
+/// that asks for it; none when every slot is taken. A session idle past its
+/// time, and not waited on, is let go with what it held, an isolated one's
+/// browser contexts too.
+fn open(state: &Rc<ServerState>, id: &str, isolated: bool) -> Option<Rc<tokio::sync::Mutex<Session>>> {
     let mut sessions = state.sessions.borrow_mut();
     sessions.retain(|_, session| {
         Rc::strong_count(session) > 1
-            || session.try_lock().is_ok_and(|session| session.used.elapsed() < state.limits.idle)
+            || session.try_lock().is_ok_and(|session| {
+                let idle = session.used.elapsed() >= state.limits.idle;
+                if idle {
+                    session.book.abandon_contexts();
+                }
+                !idle
+            })
     });
     if let Some(session) = sessions.get(id) {
         return Some(session.clone());
@@ -290,7 +355,7 @@ fn open(state: &Rc<ServerState>, id: &str) -> Option<Rc<tokio::sync::Mutex<Sessi
     if sessions.len() >= state.limits.sessions {
         return None;
     }
-    let session = Rc::new(tokio::sync::Mutex::new(state.host.named_session(id)));
+    let session = Rc::new(tokio::sync::Mutex::new(state.host.named_session(id, isolated)));
     sessions.insert(id.into(), session.clone());
     Some(session)
 }
@@ -484,6 +549,87 @@ mod http_tests {
                     serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
                 assert_eq!(json["ok"], false, "{reply}");
                 assert_eq!(json["error"], "tool", "{reply}");
+                assert_eq!(json["code"], "element-not-found", "{reply}");
+                assert!(json.get("page").is_none(), "the page is data only for a caller that asks: {reply}");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_asks_is_answered_with_the_page_as_data() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (state, _temp) = state();
+                let asked = command("s", r#"{"command":"console","args":{},"detailed":true}"#);
+                let reply = exchange(state, &asked).await;
+                let json: serde_json::Value =
+                    serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+                assert_eq!(json["ok"], true, "{reply}");
+                assert_eq!(json["page"], serde_json::json!({}), "no tab yet, so no part of one: {reply}");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_command_the_daemon_was_told_to_refuse_is_not_started_and_the_rest_run() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut state, _temp) = state();
+                let mut settings = state.host.settings().clone();
+                settings.deny = vec!["eval".into(), "console".into()];
+                Rc::get_mut(&mut state).unwrap().host = Host::new(settings);
+                let eval = serde_json::json!({ "command": "eval", "args": { "expression": "1" } });
+                let refused = exchange(state.clone(), &command("s", &eval.to_string())).await;
+                assert!(
+                    refused.starts_with("HTTP/1.1 200") && refused.contains(r#""ok":false"#),
+                    "{refused}"
+                );
+                assert!(
+                    refused.contains("not started") && refused.contains("refuses eval: BROWSER_CMD_DENY"),
+                    "{refused}"
+                );
+                assert!(exchange(state.clone(), &ask("s")).await.contains("refuses console"));
+                assert!(state.sessions.borrow().is_empty(), "a refused command opens no session");
+                let close = command("s", r#"{"command":"close","args":{}}"#);
+                assert!(exchange(state, &close).await.contains(r#""ok":true"#));
+            })
+            .await;
+    }
+
+    /// A person's Chrome that has not been allowed to answer: a command past
+    /// its deadline says what it waits for, and the next joins that wait.
+    #[tokio::test]
+    async fn a_command_waiting_for_a_person_to_allow_their_chrome_says_so_and_the_next_joins_the_wait() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let chrome = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let endpoint = format!("ws://{}/devtools/browser/theirs", chrome.local_addr().unwrap());
+                let asked = Rc::new(RefCell::new(Vec::new()));
+                let held = asked.clone();
+                tokio::task::spawn_local(async move {
+                    while let Ok((unanswered, _)) = chrome.accept().await {
+                        held.borrow_mut().push(unanswered);
+                    }
+                });
+                let (mut state, _temp) = state();
+                let mut settings = state.host.settings().clone();
+                (settings.mine, settings.attach) = (true, Some(endpoint));
+                let state_mut = Rc::get_mut(&mut state).unwrap();
+                (state_mut.host, state_mut.limits.sessions) = (Host::new(settings), 2);
+                let awaits = exchange(state.clone(), &command("one", r#"{"command":"awaits-person"}"#)).await;
+                assert!(awaits.contains(r#""ok":true"#), "{awaits}");
+                let snapshot = r#"{"command":"snapshot","args":{}}"#;
+                for (session, said) in
+                    [("one", "outcome unknown"), ("two", "outcome unknown"), ("one", "not started")]
+                {
+                    let reply = exchange(state.clone(), &command(session, snapshot)).await;
+                    assert!(reply.contains(said), "{session}: {reply}");
+                    assert!(
+                        reply.contains("still waiting for the person to click Allow in Chrome"),
+                        "{reply}"
+                    );
+                }
+                assert_eq!(asked.borrow().len(), 1, "a later command made Chrome ask again");
             })
             .await;
     }
@@ -494,12 +640,18 @@ mod http_tests {
             .run_until(async {
                 let (state, _temp) = state();
                 assert!(exchange(state.clone(), &ask("one")).await.starts_with("HTTP/1.1 200"));
-                assert!(exchange(state.clone(), &ask("two")).await.contains("already holds 1 sessions"));
+                let full = exchange(state.clone(), &ask("two")).await;
+                assert!(
+                    full.contains("already holds 1 sessions") && full.contains(r#""code":"session-limit""#),
+                    "{full}"
+                );
                 let session = state.sessions.borrow()["one"].clone();
                 let held = session.lock().await;
                 let queued = exchange(state.clone(), &ask("one")).await;
                 assert!(
-                    queued.contains("not started") && queued.contains("session one was still running"),
+                    queued.contains("not started")
+                        && queued.contains("session one was still running")
+                        && queued.contains(r#""code":"busy""#),
                     "{queued}"
                 );
                 drop(held);
@@ -552,7 +704,9 @@ mod http_tests {
                 let reply = exchange(state.clone(), &slow).await;
                 assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
                 assert!(
-                    reply.contains(r#""error":"unacknowledged""#) && reply.contains("outcome unknown"),
+                    reply.contains(r#""error":"unacknowledged""#)
+                        && reply.contains("outcome unknown")
+                        && !reply.contains(r#""code""#),
                     "{reply}"
                 );
                 let finished = tokio::time::timeout(std::time::Duration::from_secs(30), async {
@@ -624,6 +778,79 @@ mod http_tests {
                     "let go with its tabs: {listed}"
                 );
                 assert!(!state.sessions.borrow().contains_key("two"));
+                state.host.shutdown().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_session_is_isolated_or_not_from_its_first_command_and_only_close_crosses() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut state, _temp) = state();
+                Rc::get_mut(&mut state).unwrap().limits.sessions = 2;
+                let ask = async |session: &str, name: &str, isolated: bool| {
+                    let body = serde_json::json!({ "command": name, "args": {}, "isolated": isolated });
+                    exchange(state.clone(), &command(session, &body.to_string())).await
+                };
+                for (session, isolated, has) in [
+                    ("own", true, "has kept cookies of its own"),
+                    ("shared", false, "has shared the browser"),
+                ] {
+                    let first = ask(session, "console", isolated).await;
+                    assert!(first.contains(r#""ok":true"#), "{first}");
+                    let other = ask(session, "console", !isolated).await;
+                    assert!(
+                        other.contains(r#""code":"session-mismatch""#)
+                            && other.contains(&format!("session {session} {has}"))
+                            && other.contains("BROWSER_CMD_ISOLATED")
+                            && other.contains("or use another BROWSER_CMD_SESSION"),
+                        "{other}"
+                    );
+                    let closed = ask(session, "close", !isolated).await;
+                    assert!(closed.contains("The session ended"), "{closed}");
+                    let anew = ask(session, "console", !isolated).await;
+                    assert!(anew.contains(r#""ok":true"#), "{anew}");
+                    let now = state.sessions.borrow()[session].try_lock().unwrap().book.isolated;
+                    assert_eq!(now, !isolated);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires installed Chrome; run with --include-ignored"]
+    async fn an_isolated_session_let_go_for_idleness_takes_its_context_and_tabs_with_it() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mut state, _temp) = state();
+                let limits = &mut Rc::get_mut(&mut state).unwrap().limits;
+                let (minute, idle) = (std::time::Duration::from_secs(60), std::time::Duration::from_secs(2));
+                (limits.rpc, limits.io, limits.idle, limits.sessions) = (minute, minute, idle, 4);
+                let tab = |action: &str, isolated: bool| {
+                    serde_json::json!({ "command": "tab", "args": { "action": action }, "isolated": isolated })
+                };
+                for session in ["own", "keeper"] {
+                    assert!(said(&state, session, tab("new", true)).await.contains("Opened tab t1"));
+                }
+                assert!(said(&state, "keeper", tab("keep", true)).await.contains("Kept t1"));
+                let target = |name: &str| {
+                    let sessions = state.sessions.borrow();
+                    sessions[name].try_lock().unwrap().book.active.as_ref().unwrap().target.clone()
+                };
+                let (own, kept) = (target("own"), target("keeper"));
+                let shared = state.host.shared().await.unwrap();
+                assert_eq!(shared.cdp.contexts().await.unwrap().0.len(), 2);
+                tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                let listed = said(&state, "other", tab("list", false)).await;
+                assert!(state.sessions.borrow().keys().eq(["other"]), "{listed}");
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                while shared.cdp.contexts().await.unwrap().0.len() > 1 {
+                    assert!(tokio::time::Instant::now() < deadline, "the idle session's context stayed");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                assert!(!shared.cdp.target_exists(&own).await.unwrap());
+                assert!(shared.cdp.target_exists(&kept).await.unwrap(), "a kept tab went with its session");
                 state.host.shutdown().await;
             })
             .await;

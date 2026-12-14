@@ -85,8 +85,14 @@ pub(crate) async fn tab(session: &mut Session, args: Value) -> Result<String> {
                 args.id.ok_or_else(|| Error::Tool("tab use needs a number or id from tab list".into()))?;
             let tab = crate::tabs::ledger::borrow(session, &tabs, &word).await?;
             let entry = session.book.registry.adopt(&tab.target);
-            let said =
+            let mut said =
                 format!("{} {}", if entry.borrowed { "Borrowed" } else { "Switched to" }, entry.name());
+            if session.book.isolated && session.book.home(&tab.target).is_none() {
+                said.push_str(
+                    ", which stays in the browser context it was opened in: the cookies there are not this \
+                     session's own",
+                );
+            }
             after(session, &tab, &said).await
         }
         "give" => {
@@ -104,6 +110,7 @@ pub(crate) async fn tab(session: &mut Session, args: Value) -> Result<String> {
         "restore" => crate::tabs::recover::bring_back(session, args.id.as_deref()).await,
         "new" => {
             let url = args.url.as_deref().map(web_url).transpose()?;
+            let url = url.map(|url| session.settings().opens(url)).transpose()?;
             let tab = crate::tabs::open(session).await?;
             if let Some(url) = url {
                 go(session, &tab, url.as_str()).await?;

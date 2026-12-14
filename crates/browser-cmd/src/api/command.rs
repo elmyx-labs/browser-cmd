@@ -475,6 +475,30 @@ pub const CATALOGUE: &[Command] = &[
         run: run!(crate::tools::files::upload),
     },
     Command {
+        name: "state",
+        usage: "save|load FILE [site=HOST…]",
+        about: "Save the browser's sign-ins to a file in the workspace, or load them from one. save \
+                writes the browser's cookies and the localStorage of the pages this session's tabs \
+                are on, as Playwright's storageState JSON, readable by its owner only; load sets those \
+                cookies and puts each origin's localStorage in place before a tab next loads it. So a \
+                sign-in made once in a window, or in your own Chrome, is there headless, on another \
+                machine or profile. site=HOST, which may be repeated, holds either to those hosts and \
+                their subdomains — name the domain the cookies are set on — and saving from a person's \
+                own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and \
+                names their hosts, never a value; the file is the sign-in itself.",
+        parse: |rest| {
+            let (sites, words): (Vec<&String>, Vec<&String>) =
+                rest.iter().partition(|word| word.starts_with("site="));
+            let [action, file] = words.as_slice() else {
+                return Err(needs("state", "save or load, and a file"));
+            };
+            let sites: Vec<&str> = sites.iter().map(|site| &site["site=".len()..]).collect();
+            Ok(json!({ "action": action, "file": file, "site": sites }))
+        },
+        changing: false,
+        run: run!(crate::tools::state::state),
+    },
+    Command {
         name: "eval",
         usage: "EXPRESSION | - [--raw]",
         about: "Evaluate a JavaScript expression in the page and return its JSON value; - reads the \
@@ -830,6 +854,22 @@ usage: browser-cmd scroll "
             arguments("type", &["Search".into(), "kettle".into()]).unwrap(),
             json!({"ref":"Search", "text":"kettle", "submit":false})
         );
+    }
+
+    #[test]
+    fn state_takes_what_to_do_a_file_and_the_sites_to_hold_it_to() {
+        let state = |words: &[&str]| {
+            arguments("state", &words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            state(&["save", "state.json"]).unwrap(),
+            json!({"action":"save", "file":"state.json", "site":[]})
+        );
+        assert_eq!(
+            state(&["save", "site=a.test", "state.json", "site=b.test"]).unwrap(),
+            json!({"action":"save", "file":"state.json", "site":["a.test", "b.test"]})
+        );
+        assert!(state(&["load"]).is_err());
     }
 
     #[test]

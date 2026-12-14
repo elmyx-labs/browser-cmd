@@ -30,6 +30,10 @@ pub(crate) fn event(note: &Note) -> String {
                           again; if it crashes again it is too heavy for this browser, so take another \
                           route to the answer."
             .into(),
+        Note::Outside { host } => format!(
+            "A navigation to {host} was stopped before it left the browser: {host} is outside the sites \
+             allowed, and BROWSER_CMD_SITES_ONLY keeps the agent's tabs on them."
+        ),
     }
 }
 

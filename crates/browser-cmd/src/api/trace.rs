@@ -53,9 +53,14 @@ fn prune(dir: &Path) {
 
 /// `answered`: the daemon answered the command, so it can be asked for the
 /// log; one that did not is busy or gone, and asking would wait for it again.
-pub(crate) async fn trace(daemon: &Daemon, argv: &[String], error: &str, answered: bool) {
+pub(crate) async fn trace(
+    daemon: &Daemon,
+    argv: &[String],
+    error: &str,
+    answered: bool,
+) -> Option<std::path::PathBuf> {
     if crate::env::flag("NO_TRACE").ok().flatten() == Some(true) {
-        return;
+        return None;
     }
     let logs = match answered {
         true => daemon.call("console", json!({})).await.ok().map(|reply| reply.output),
@@ -71,13 +76,14 @@ pub(crate) async fn trace(daemon: &Daemon, argv: &[String], error: &str, answere
         logs.as_deref().unwrap_or("(none)")
     );
     let dir = Path::new(".browser-cmd").join("traces");
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let path = dir.join(format!("{when}.txt"));
-        if write(&path, &body).is_ok() {
-            eprintln!("browser-cmd: trace written to {}", path.display());
-        }
-        prune(&dir);
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("{when}.txt"));
+    let written = write(&path, &body).is_ok();
+    if written {
+        eprintln!("browser-cmd: trace written to {}", path.display());
     }
+    prune(&dir);
+    written.then_some(path)
 }
 
 #[cfg(test)]

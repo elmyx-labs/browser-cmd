@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
+use crate::settings::remote::{Headers, shown};
 use crate::{Error, Result};
 
 /// Where a macOS install keeps the executable inside its bundle, and what
@@ -42,7 +43,7 @@ pub(crate) fn chrome_to_launch(named: Option<&Path>) -> Result<PathBuf> {
             true => String::new(),
             false => format!(" (found, and passed over as not that: {})", others.join(", ")),
         };
-        Error::Config(format!(
+        Error::NoChrome(format!(
             "cannot find a stable Google Chrome{others}; install it, or name another browser in \
              BROWSER_CMD_EXECUTABLE"
         ))
@@ -153,40 +154,64 @@ pub(crate) const ENDPOINT: &str = "browser-cmd-endpoint";
 pub(crate) async fn active_endpoint(profile: &Path, patience: Duration) -> Option<String> {
     let noted = std::fs::read_to_string(profile.join(ENDPOINT)).ok()?;
     let port = url::Url::parse(noted.trim()).ok()?.port()?;
-    let answers = debugger_url(&format!("http://127.0.0.1:{port}"), patience).await.ok()?;
+    let answers =
+        debugger_url(&format!("http://127.0.0.1:{port}"), &Headers::default(), patience).await.ok()?;
     (answers == noted.trim()).then_some(answers)
 }
 
 /// Chrome's WebSocket endpoint, asked of its HTTP one. Chrome answers and
 /// keeps the socket open whatever the request says about closing it, so the
 /// answer is read to its Content-Length and not to an end that never comes.
-pub(crate) async fn debugger_url(endpoint: &str, patience: Duration) -> Result<String> {
+/// Behind `https://` the Chrome is told of at an address of its own that the
+/// relay in front of it does not serve: the path it names is taken, on the
+/// relay's address, with the query string the relay was given.
+pub(crate) async fn debugger_url(endpoint: &str, headers: &Headers, patience: Duration) -> Result<String> {
     let url =
         url::Url::parse(endpoint).map_err(|error| Error::Config(format!("BROWSER_CMD_CDP: {error}")))?;
+    let endpoint = shown(endpoint);
     let host = url.host_str().unwrap_or("127.0.0.1");
     let port = url.port_or_known_default().unwrap_or(9222);
-    let mut stream = tokio::net::TcpStream::connect((host, port))
+    let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
+    let headers: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    let request = format!(
+        "GET /json/version{query} HTTP/1.1\r\nHost: {host}:{port}\r\n{headers}Connection: close\r\n\r\n"
+    );
+    let stream = tokio::net::TcpStream::connect((host, port))
         .await
         .map_err(|error| Error::Tool(format!("no Chrome is listening at {endpoint}: {error}")))?;
-    stream
-        .write_all(
-            format!("GET /json/version HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n")
-                .as_bytes(),
-        )
-        .await?;
-    let response =
-        tokio::time::timeout(patience, crate::http::read(&mut stream, VERSION_BYTES, VERSION_BYTES))
-            .await
-            .map_err(|_| Error::Tool(format!("{endpoint}/json/version did not answer in time")))?;
+    let secure = url.scheme() == "https";
+    let asking = async {
+        match secure {
+            true => ask(crate::chrome::tls::over(stream, host).await?, &request).await,
+            false => ask(stream, &request).await,
+        }
+    };
+    let response = tokio::time::timeout(patience, asking)
+        .await
+        .map_err(|_| Error::Tool(format!("{endpoint}/json/version did not answer in time")))?;
     let version: Value = match response {
         Err(Error::Io(error)) => return Err(Error::Io(error)),
+        Err(Error::Config(error)) => return Err(Error::Config(error)),
         response => response.ok().and_then(|message| serde_json::from_slice(&message.body).ok()),
     }
     .ok_or_else(|| Error::Tool(format!("{endpoint}/json/version did not answer with JSON")))?;
-    version["webSocketDebuggerUrl"]
+    let named = version["webSocketDebuggerUrl"]
         .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Tool(format!("{endpoint}/json/version names no webSocketDebuggerUrl")))
+        .ok_or_else(|| Error::Tool(format!("{endpoint}/json/version names no webSocketDebuggerUrl")))?;
+    match url::Url::parse(named) {
+        Ok(theirs) if secure && theirs.scheme() == "ws" => {
+            Ok(format!("wss://{host}:{port}{}{query}", theirs.path()))
+        }
+        _ => Ok(named.to_owned()),
+    }
+}
+
+async fn ask<S>(mut stream: S, request: &str) -> Result<crate::http::Message>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    stream.write_all(request.as_bytes()).await?;
+    crate::http::read(&mut stream, VERSION_BYTES, VERSION_BYTES).await
 }
 
 #[cfg(test)]
