@@ -496,7 +496,11 @@ fn a_daemon_refuses_the_commands_it_was_told_to_and_a_later_command_cannot_lift_
         let output = child.wait_with_output().unwrap();
         format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
     };
-    let misspelt = run(&daemon_address(), "eval, evaluate", &["console"], "");
+    // Validate before binding. Holding the address also prevents a broken
+    // implementation from starting a daemon and leaving this test waiting.
+    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied = reserved.local_addr().unwrap().to_string();
+    let misspelt = run(&occupied, "eval, evaluate", &["--serve", &occupied], "");
     assert!(misspelt.contains("BROWSER_CMD_DENY names \"evaluate\""), "{misspelt}");
 
     let addr = daemon_address();
