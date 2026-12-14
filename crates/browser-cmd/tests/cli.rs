@@ -69,12 +69,11 @@ fn the_command_reference_matches_the_help() {
 /// whether it succeeded, the one object on its stdout, and its stderr.
 fn object(args: &[&str], env: &[(&str, &str)], stdin: &str) -> (bool, serde_json::Value, String) {
     let dir = tempfile::tempdir().unwrap();
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
         .args(args)
         .current_dir(dir.path())
         .env("HOME", dir.path())
-        .env("BROWSER_CMD_ADDR", format!("127.0.0.1:{port}"))
+        .env("BROWSER_CMD_ADDR", daemon_address())
         .env("BROWSER_CMD_NO_SPAWN", "1")
         .envs(env.iter().copied())
         .stdin(std::process::Stdio::piped())

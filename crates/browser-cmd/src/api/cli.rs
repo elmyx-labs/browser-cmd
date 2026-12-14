@@ -203,54 +203,35 @@ fn ledger(lines: &[&str], failed: usize) -> String {
     ledger
 }
 
-/// A batch line as one command's words. No shell stands between an `eval` line
-/// and the page, so its expression is taken as written, with the quotes its
-/// JavaScript needs — unless the whole of it is one quoted string, which is
-/// unquoted as a shell would have.
+/// Preserve the shell syntax for an expression starting with a quote, including
+/// expressions split across quoted words. Otherwise JavaScript owns the quotes.
 fn step(line: &str) -> Result<Vec<String>> {
-    let after = line.strip_prefix("eval").filter(|rest| rest.starts_with(char::is_whitespace));
-    let Some(mut expression) = after.map(str::trim) else {
+    let Some(rest) = line.strip_prefix("eval").filter(|rest| rest.starts_with(char::is_whitespace)) else {
         return words(line);
     };
-    let (mut argv, mut trailing) = (vec!["eval".to_owned()], Vec::new());
-    while let Some((flag, rest)) = expression
-        .split_once(char::is_whitespace)
-        .or(Some((expression, "")))
-        .filter(|(flag, _)| is_flag(flag))
+    let mut expression = rest.trim();
+    let mut argv = vec!["eval".to_owned()];
+    while let Some((flag, rest)) =
+        expression.split_once(char::is_whitespace).filter(|(flag, _)| is_flag(flag))
     {
         argv.push(flag.to_owned());
         expression = rest.trim_start();
     }
+    if expression.starts_with(['\'', '"']) {
+        return words(line);
+    }
+    let mut trailing = Vec::new();
     while let Some((rest, flag)) =
         expression.rsplit_once(char::is_whitespace).filter(|(_, flag)| is_flag(flag))
     {
-        trailing.insert(0, flag.to_owned());
+        trailing.push(flag.to_owned());
         expression = rest.trim_end();
     }
-    match expression {
-        "" => {}
-        quoted if one_quoted(quoted) => argv.extend(words(quoted)?),
-        written => argv.push(written.to_owned()),
+    if !expression.is_empty() {
+        argv.push(expression.to_owned());
     }
-    argv.extend(trailing);
+    argv.extend(trailing.into_iter().rev());
     Ok(argv)
-}
-
-/// Whether the text is one quoted string from its first character to its last.
-fn one_quoted(text: &str) -> bool {
-    let mut chars = text.chars();
-    let Some(quote @ ('"' | '\'')) = chars.next() else {
-        return false;
-    };
-    while let Some(c) = chars.next() {
-        if c == quote {
-            return chars.next().is_none();
-        }
-        if quote == '"' && c == '\\' {
-            chars.next();
-        }
-    }
-    false
 }
 
 /// A line split as a shell would split it: on spaces, except inside quotes.
@@ -403,6 +384,8 @@ mod tests {
             "eval document.title --raw",
             "eval window.scrollTo(0,140)",
             "eval 1 + 1",
+            "eval 'document.title' + '1'",
+            "eval --brief 'document.title' + '1' --raw",
             "eval -",
             "eval - --raw",
             "eval",
@@ -422,7 +405,7 @@ mod tests {
             step(r#"type @e1.2 "New York, NY" submit"#).unwrap(),
             ["type", "@e1.2", "New York, NY", "submit"]
         );
-        assert_eq!(step("eval 'document.title").unwrap(), ["eval", "'document.title"], "the page refuses it");
+        assert!(step("eval 'document.title").is_err());
         assert!(step("text \"open").is_err());
     }
 
@@ -439,7 +422,7 @@ mod tests {
             "window.scrollTo(0,140)",
             r#"document.querySelectorAll("a").length"#,
             "[...document.links].map(a => a.href)",
-            r#"'a' + "b""#,
+            r#"('a' + "b")"#,
         ] {
             let line = format!("eval {expression}");
             assert_eq!(step(&line).unwrap(), ["eval", expression], "{line}");

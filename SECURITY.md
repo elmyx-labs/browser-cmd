@@ -47,7 +47,8 @@ public issues. Include the version (`browser-cmd --version`), the platform and t
   that has no use for the widest ones: `deny = "eval, cdp, upload"`. The daemon reads it once, when it
   starts, so an agent cannot lift it by setting the variable on a later command. It is not a sandbox:
   a process that can run `browser-cmd restart` with another environment, edit the config file or reach
-  Chrome's debugging port is not held by it.
+  Chrome's debugging port is not held by it. Denying a command blocks that command alone.
+  For example, a page script can still populate a file input when only `upload` is denied.
 - **`upload`** only hands a page files inside the workspace; absolute paths and `..` that leave it are
   refused after resolving links.
 - **`state save FILE`** writes the browser's cookies, and the localStorage of the pages the session's

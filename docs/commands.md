@@ -61,6 +61,11 @@ blank lines and lines starting with `#` are skipped, and a leading `browser-cmd 
 command but the last prints one line (as with `--brief`); the last prints its whole output; the first
 failure stops the batch with its full output. A batch cannot contain another batch.
 
+For an `eval` line starting its expression with a quote, shell quoting applies as above. Otherwise
+the expression goes to JavaScript as written, including its quotes and backslashes. For example,
+`eval document.querySelector('h1').id` keeps the quotes around `h1`. Wrap a JavaScript expression
+starting with a string literal in parentheses, as in `eval ('a' + 'b')`.
+
 ```sh
 browser-cmd batch <<'EOF'
 navigate https://example.com

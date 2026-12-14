@@ -6,9 +6,6 @@
   navigation that goes through the worker (a loaded Google Maps opened at another of its addresses) was
   refused with "did not start answering" in 0.2.0. A service or shared worker has one session, the
   browser's, and is let go again each time it starts.
-- A navigation stranded by a service worker the site retired while the request was on its way to it (Google
-  Maps replacing its worker, about one navigation in five on a fresh profile) is asked again after a second
-  instead of being refused with "did not start answering" ten seconds later.
 - Looking for a CAPTCHA's checkbox no longer waits out a browser call's whole patience on a page whose
   document the browser will not hand over: a navigation, `back` or click that lands on some Google results
   pages took 20 s and more, and takes 2 to 5 s.
@@ -20,6 +17,8 @@
   or wraps (Google Maps). `choose` picks from that field's list once it answers what was typed, not from the
   list the dialog opened with. They were refused with "the keys did not reach it" or "not an input";
   anything else that takes no text is refused as before, without a click.
+- `choose` recognizes a committed label when the field changes and the list closes, even if the
+  suggestion included a longer description.
 - A name the page writes with non-breaking or narrow spaces ("36 mo." with U+00A0 in it) is found when typed
   with ordinary ones: by `click`, `type` and the other actions that take a name, by `select` for an option
   and by `scroll TEXT`.
@@ -41,7 +40,7 @@
 - `scroll down 500` scrolls 500 px, as `scroll down amount=500` does: a number after the direction was
   dropped and the page scrolled the default 700 px. A number alone is still text to scroll to.
 - An `eval` line in a `batch` hands the page its expression as written: `eval document.querySelector('h1').id`
-  lost its quotes to the line's splitting and failed in the page. An expression that is one quoted string, `-`
+  lost its quotes to the line's splitting and failed in the page. Expressions starting with a quote, `-`
   and the `--raw` and `--brief` flags read as before.
 - An action's reply prints a control whose state changed, marked `[changed]`: a checkbox ticked, a button
   enabled, a tab selected or a menu expanded changed no value, so the reply counted them unchanged and a
@@ -59,10 +58,13 @@ Getting browser-cmd, and giving it to an agent.
 What a person signed in to.
 
 - `state save FILE` writes the browser's cookies and the localStorage of the session's open tabs to a file
-  in the workspace, in Playwright's storageState format and readable by its owner only; `state load FILE`
-  puts them back, so a sign-in made once in a window or in your own Chrome is there headless, on another
+  in the workspace, in Playwright's storageState format (owner-only on Unix, inherited directory permissions on Windows).
+  `state load FILE` puts them back, so a sign-in made once in a window or in your own Chrome is there headless, on another
   machine or profile. `site=HOST` holds either to named hosts, and from your own Chrome only named hosts, or
   those in `BROWSER_CMD_SITES`, are ever written.
+- `BROWSER_CMD_ISOLATED=1` gives each session its own browser context and cookies.
+- Remote connections accept HTTPS and WSS endpoints with optional request headers.
+  See [Remote browsers](docs/remote-browser.md).
 
 Where the agent may go, and what it may run.
 
@@ -76,7 +78,7 @@ Where the agent may go, and what it may run.
 
 For a program that wraps the CLI.
 
-- `--json`, before or after the arguments, or `BROWSER_CMD_JSON=1`, prints one JSON object in place of the
+- `--json`, before the command, or `BROWSER_CMD_JSON=1`, prints one JSON object in place of the
   text: `ok`, the command, the text as `output`, the active tab with its URL and title, every ref of the
   page state as `elements`, the `files` the command saved, and on failure an `error` with a stable `code`
   (`element-not-found`, `site-not-allowed`, `busy`, `daemon-unreachable`, `unacknowledged`, …). `batch`
