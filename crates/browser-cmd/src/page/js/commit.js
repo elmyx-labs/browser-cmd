@@ -14,7 +14,11 @@ function (index, wanted) {
   const open = field.getAttribute('aria-expanded') !== 'false' && c.options.some(visible);
   const shown = () => [...c.scope.querySelectorAll('*')].some((e) =>
     !c.before.has(e) && !(c.list && c.list.contains(e)) && visible(e) && norm(e.innerText) === wanted);
-  const how = (!open && norm(reads).includes(wanted) && 'value')
+  // A suggestion can include a description the committed label leaves out.
+  // Closing a list while keeping the query or the original value proves nothing.
+  const value = norm(reads);
+  const label = value && value !== c.query && value !== c.original && wanted.startsWith(value + ' ');
+  const how = (!open && (value.includes(wanted) || label) && 'value')
     || (c.list && c.list.getAttribute('aria-multiselectable') === 'true' && option.getAttribute('aria-selected') === 'true' && 'selected')
     || (shown() && 'shown')
     || (c.hidden.some(([e, value]) => e.value !== value) && 'hidden')

@@ -65,6 +65,7 @@ function (phase, words) {
     if (g.__choose) g.__choose.observer.disconnect();
     const c = g.__choose = { last: now, options: [], before: new WeakSet(document.querySelectorAll('*')) };
     // The field's wrapper, where a widget keeps its chips and hidden value.
+    c.original = norm(typeof field.value === 'string' ? field.value : field.innerText);
     c.scope = field;
     for (let i = 0; i < 3 && c.scope.parentElement; i++) c.scope = c.scope.parentElement;
     c.observer = new MutationObserver(() => { c.last = performance.now(); });
@@ -83,6 +84,7 @@ function (phase, words) {
     c.typed = now;
     c.hidden = [...c.scope.querySelectorAll('input[type=hidden]')].map((e) => [e, e.value]);
   }
+  c.query = norm(typeof field.value === 'string' ? field.value : field.innerText);
   c.options = find().slice(0, OPTIONS);
   c.list = c.options.length ? c.options[0].closest('[role=listbox],[role=menu]') || c.options[0].parentElement : null;
   const options = c.options.map((e) => {

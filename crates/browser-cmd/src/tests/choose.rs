@@ -381,3 +381,29 @@ async fn real_chrome_chooses_in_the_dialog_a_combobox_opens_to_type_in() {
         .await;
     }
 }
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_shorter_committed_label_must_be_more_than_the_unchanged_query() {
+    for (committed, accepted) in [("Auckland, New Zealand", true), ("Auckland", false), ("Auck", false)] {
+        let address = serve(format!(
+            "<!doctype html><title>Origin</title>
+            <input id=q role=combobox aria-label=Origin aria-controls=lb>
+            <ul id=lb role=listbox hidden><li role=option>Auckland, New Zealand City in the North Island</li></ul>
+            <script>
+            q.oninput = () => lb.hidden = false;
+            lb.onclick = () => {{ q.value = '{committed}'; lb.hidden = true; }};
+            </script>"
+        ));
+        on_page(address, async |session, _| {
+            let chose = session.execute("choose", json!({"ref":"Origin","text":"Auckland"})).await;
+            assert_eq!(chose.ok, accepted, "{committed}: {}", chose.output);
+            assert!(
+                chose.output.contains(if accepted { "the field reads" } else { "did not take" }),
+                "{}",
+                chose.output
+            );
+        })
+        .await;
+    }
+}
