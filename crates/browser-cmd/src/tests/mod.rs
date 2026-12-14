@@ -114,6 +114,7 @@ mod data;
 mod detection;
 mod diagnostics;
 mod downloads;
+mod drag;
 mod evidence;
 mod extract;
 mod fences;

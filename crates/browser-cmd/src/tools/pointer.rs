@@ -108,7 +108,25 @@ pub(crate) async fn drag(session: &mut Session, args: Value) -> Result<String> {
     args.to.validate()?;
     let tab = session.current().await?;
     let from = point(session, &tab, &args.from, "drag").await?;
-    let to = point(session, &tab, &args.to, "drag to").await?;
+    let mut to = point(session, &tab, &args.to, "drag to").await?;
+    // Only a drag between elements can be a reorder. Coordinates are exact.
+    if args.from.r#ref.is_some()
+        && let Some(target) = args.to.r#ref.as_deref().and_then(|name| session.node(name).ok())
+    {
+        let drop = session
+            .document
+            .world
+            .call_on(
+                &tab,
+                target,
+                crate::page::js::REORDER_DROP,
+                vec![serde_json::json!(from), serde_json::json!(to)],
+            )
+            .await?;
+        if let (Some(x), Some(y)) = (drop[0].as_f64(), drop[1].as_f64()) {
+            to = (x, y);
+        }
+    }
     session.hand.drag(&tab, from, to).await?;
     session.hand.think().await;
     let name = |target: &Target, (x, y): (f64, f64)| {

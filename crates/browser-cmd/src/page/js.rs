@@ -35,6 +35,7 @@ scripts! {
     QUIET = "quiet.js";
     REACH = "reach.js";
     READ = "read.js";
+    REORDER_DROP = "reorder_drop.js";
     SCROLL_TO_TEXT = "scroll_to_text.js";
     SELECT_OPTION = "select_option.js";
     SET_LOCAL_STORAGE = "set_local_storage.js";
