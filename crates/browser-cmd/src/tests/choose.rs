@@ -435,3 +435,56 @@ async fn empty_rows_do_not_shift_the_suggestion_that_is_clicked() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_suggestion_relabelled_on_hover_is_not_chosen_or_confirmed_with_enter() {
+    let addr=serve("<!doctype html><title>Pickup</title>
+        <input role=combobox aria-label=City id=q aria-controls=lb>
+        <ul role=listbox id=lb hidden><li role=option id=city>London United Kingdom</li></ul>
+        <output id=out>nothing picked</output>
+        <script>
+        q.oninput=()=>lb.hidden=false;
+        city.onmouseenter=()=>{city.textContent='London Gatwick Airport';q.setAttribute('aria-activedescendant','city')};
+        city.onclick=()=>out.textContent='wrong click';
+        q.onkeydown=e=>{if(e.key==='Enter')out.textContent='wrong Enter'};
+        </script>".into());
+    on_page(addr, async |session, _| {
+        let result = session
+            .execute("choose", json!({"ref":"City","text":"London","option":"London United Kingdom"}))
+            .await;
+        let picked = value(session, "out.textContent").await;
+        assert!(!result.ok && picked.contains("nothing picked"), "{picked}: {}", result.output);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_reused_row_is_no_longer_a_ref_for_its_previous_suggestion() {
+    use crate::page::js::{OPTION, SUGGESTIONS};
+    let addr = serve(
+        "<!doctype html><title>Pickup</title><input id=q aria-label=City role=combobox aria-controls=lb>
+        <ul role=listbox id=lb><li role=option id=city>London United Kingdom</li></ul>"
+            .into(),
+    );
+    on_page(addr, async |session, _| {
+        let field = session.field("City").unwrap();
+        let tab = session.current().await.unwrap();
+        for phase in ["start", "look"] {
+            session
+                .document
+                .world
+                .call_on(&tab, field, SUGGESTIONS, vec![json!(phase), json!(["London"])])
+                .await
+                .unwrap();
+        }
+        let current = session.document.world.node_result(&tab, None, OPTION, vec![json!(0)]).await.unwrap();
+        assert!(current.node.is_some());
+        value(session, "city.textContent='London Gatwick Airport'").await;
+        session.document.state(&tab, false, true).await.unwrap();
+        let changed = session.document.world.node_result(&tab, None, OPTION, vec![json!(0)]).await.unwrap();
+        assert!(changed.node.is_none(), "reused row returned its old ref");
+    })
+    .await;
+}

@@ -98,9 +98,8 @@ pub(crate) async fn choose(session: &mut Session, args: Value) -> Result<String>
             session.document.state(&tab, false, true).await?;
             let mut names = Vec::new();
             for index in close {
-                let found =
-                    session.document.world.node_result(&tab, None, OPTION, vec![json!(index)]).await?;
-                let handle = found.node.and_then(|node| session.document.refs.handle_for(node));
+                let node = current_option(session, &tab, index).await?;
+                let handle = session.document.refs.handle_for(node);
                 let handle = handle.map_or_else(String::new, |handle| format!("@{handle} "));
                 names.push(format!("{handle}{:?}", options[index].text));
             }
@@ -170,6 +169,17 @@ async fn suggestions(
     }
 }
 
+/// The same suggestion we ranked, even if the widget has reused its node.
+async fn current_option(session: &mut Session, tab: &Tab, index: usize) -> Result<i64> {
+    session
+        .document
+        .world
+        .node_result(tab, None, OPTION, vec![json!(index)])
+        .await?
+        .node
+        .ok_or(Error::DocumentChanged)
+}
+
 /// Click the suggestion, and if that does not take while the field still has
 /// focus, walk the list with ArrowDown to it and press Enter — only once it is
 /// the active one, so the Enter picks it rather than sending the form.
@@ -181,13 +191,12 @@ async fn pick(
     key: &str,
     count: usize,
 ) -> Result<(Value, &'static str)> {
-    let option = session.document.world.node_result(tab, None, OPTION, vec![json!(index)]).await?.node;
+    let option = current_option(session, tab, index).await?;
     let mut did = "could not reach";
-    if let Some(option) = option
-        && let Ok((x, y)) = aim(session, tab, option).await
-    {
+    if let Ok((x, y)) = aim(session, tab, option).await {
         session.hand.move_to(tab, x, y).await?;
         if covered_by(session, tab, option, x, y).await?.is_none() {
+            current_option(session, tab, index).await?;
             session.hand.press(tab, x, y, 1).await?;
             did = "clicked";
         }
@@ -198,6 +207,7 @@ async fn pick(
         return Ok((seen, did));
     }
     for _ in 0..=count {
+        current_option(session, tab, index).await?;
         if seen["active"] == json!(index) {
             press(tab, &mut session.hand, "Enter").await?;
             return Ok((taken(session, tab, node, index, key, COMMIT_WAIT).await?, "keyboard"));

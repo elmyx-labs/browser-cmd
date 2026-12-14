@@ -89,12 +89,24 @@ function (phase, words) {
   // for naming a ref must still point at that node after skipping decorators.
   c.options = [];
   const options = [];
+  const labels = [];
+  const disabled = (e) => e.getAttribute('aria-disabled') === 'true' || e.matches('[disabled]');
+  // Lists recycle their rows while a snapshot is taken or the pointer travels.
+  // A connected node with different words is no longer the option we ranked.
+  c.current = (index) => {
+    const row = c.options[index];
+    return row && row.isConnected && visible(row) && !disabled(row)
+      && row.getAttribute('aria-label') === labels[index].aria
+      && textOf(row) === labels[index].text;
+  };
   for (const e of find().slice(0, OPTIONS)) {
-    const text = textOf(e).slice(0, OPTION_CHARS);
+    const full = textOf(e);
+    const text = full.slice(0, OPTION_CHARS);
     const key = norm(text);
     if (!key) continue;
     c.options.push(e);
-    options.push({ text, key, disabled: e.getAttribute('aria-disabled') === 'true' || e.matches('[disabled]') });
+    labels.push({ aria: e.getAttribute('aria-label'), text: full });
+    options.push({ text, key, disabled: disabled(e) });
   }
   c.list = c.options.length ? c.options[0].closest('[role=listbox],[role=menu]') || c.options[0].parentElement : null;
   return { options, quiet: now - c.last, fresh: c.last > c.typed || options.map((o) => o.text).join('\n') !== c.baseline };

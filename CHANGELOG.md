@@ -10,7 +10,8 @@
 - `network` accepts a leading query fragment containing `=` as an address filter. Its options
   `find=`, `body=` and `max_bytes=` keep their meanings.
 - `choose` skips decorative rows without shifting the click to a different option, refuses
-  duplicate exact matches and stops sending keys when the list has closed.
+  duplicate exact matches and stops sending keys when the list has closed. A row whose text
+  changed after ranking is checked again before returning a ref or sending input.
 - `pages` retries a read once if the document changes during capture, without repeating navigation.
 - `state load` validates cookie and local storage records before applying them and checks the
   restored cookie values. A malformed record can no longer silently store the word undefined.
