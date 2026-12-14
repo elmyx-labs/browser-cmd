@@ -13,18 +13,16 @@ use crate::session::Page;
 /// The object's fields while they gather; none when the text is printed.
 pub(crate) struct Report(Option<Map<String, Value>>);
 
-/// Whether the object was asked for: `BROWSER_CMD_JSON`, or `--json` among the
-/// output flags that lead or trail the arguments, which is taken out of them.
+/// Only the flag before the command requests JSON. After a command the
+/// same word can be a field's text, a button name or part of a script.
 pub(crate) fn asked(argv: &mut Vec<String>) -> Result<bool> {
-    let flag = |word: &String| matches!(word.as_str(), "--brief" | "--raw" | "--json");
-    let leading = argv.iter().take_while(|word| flag(word)).count();
-    let trailing = argv.len() - argv.iter().rev().take_while(|word| flag(word)).count();
-    let (words, mut at) = (argv.len(), 0);
+    let count = argv.len();
+    let mut leading = true;
     argv.retain(|word| {
-        at += 1;
-        word != "--json" || (at > leading && at <= trailing)
+        leading &= matches!(word.as_str(), "--brief" | "--raw" | "--json");
+        !leading || word != "--json"
     });
-    Ok(argv.len() < words || crate::env::flag("JSON")?.unwrap_or(false))
+    Ok(argv.len() < count || crate::env::flag("JSON")?.unwrap_or(false))
 }
 
 impl Report {
@@ -47,7 +45,7 @@ impl Report {
         let Some(fields) = &mut self.0 else { return println!("{text}") };
         match fields.get_mut("output") {
             Some(Value::String(output)) => *output += &format!("\n{text}"),
-            _ => drop(fields.insert("output".into(), json!(text.trim_start_matches('\n')))),
+            _ => drop(fields.insert("output".into(), json!(text))),
         }
     }
 
@@ -118,12 +116,11 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_is_taken_from_either_end_of_the_arguments_and_left_where_it_is_text() {
+    fn json_is_a_flag_only_before_the_command() {
         for (typed, left) in [
             ("--json click Go", "click Go"),
-            ("click Go --json", "click Go"),
             ("--brief --json click Go --raw", "--brief click Go --raw"),
-            ("click Go --json --brief", "click Go --brief"),
+            ("--json type Search --json", "type Search --json"),
             ("--json", ""),
             ("--json --version", "--version"),
         ] {
@@ -131,9 +128,11 @@ mod tests {
             assert!(asked(&mut argv).unwrap(), "{typed}");
             assert_eq!(argv, words(left), "{typed}");
         }
-        let mut typed = words("type --json into the box");
-        assert!(!asked(&mut typed).unwrap(), "a word between the arguments is the text it was typed as");
-        assert_eq!(typed, words("type --json into the box"));
+        for typed in ["type --json into the box", "type Search --json", "click --json --brief"] {
+            let mut argv = words(typed);
+            assert!(!asked(&mut argv).unwrap(), "{typed}");
+            assert_eq!(argv, words(typed));
+        }
     }
 
     #[test]
@@ -144,7 +143,7 @@ mod tests {
         report.set("version", "1.2.3");
         assert_eq!(
             report.finish("version", &Ok(())).unwrap(),
-            json!({ "ok": true, "command": "version", "version": "1.2.3", "output": "first\nsecond" })
+            json!({ "ok": true, "command": "version", "version": "1.2.3", "output": "\nfirst\nsecond" })
         );
         let mut text = Report::new(false);
         text.set("version", "1.2.3");
