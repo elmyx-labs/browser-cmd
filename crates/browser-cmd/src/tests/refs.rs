@@ -23,6 +23,8 @@ async fn real_chrome_named_click_refreshes_but_stale_handles_and_ambiguity_refus
         session.document.world.evaluate(&tab, "document.body.append(document.getElementById('choose').cloneNode(true))").await.unwrap();
         let ambiguous = session.execute("click", json!({"ref":"Choose"})).await;
         assert!(!ambiguous.ok, "an ambiguous fresh name must not pick a button");
+        let reason = ambiguous.output.lines().next().unwrap();
+        assert_eq!(reason.matches("@e").count(), 2, "{reason}");
         assert_eq!(session.document.world.evaluate(&tab, "document.getElementById('count').textContent").await.unwrap(), "1");
     })
     .await;

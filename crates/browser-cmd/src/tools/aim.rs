@@ -100,6 +100,9 @@ async fn aim_in(session: &mut Session, tab: &Tab, node: i64, rect: Rect) -> Resu
 async fn clickable_by_text(session: &mut Session, tab: &Tab, text: &str) -> Result<Option<i64>> {
     let found = session.document.world.node_result(tab, None, CLICKABLE, vec![json!(text)]).await?;
     if let Some(detail) = found.detail {
+        if session.document.refs.ambiguous(text) {
+            return Ok(None);
+        }
         return Err(Error::Tool(format!("{text:?} matches several clickable things: {detail}")));
     }
     Ok(found.node)

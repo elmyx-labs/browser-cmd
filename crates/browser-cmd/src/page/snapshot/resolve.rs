@@ -99,6 +99,13 @@ impl Refs {
         }
     }
 
+    /// If this name was ambiguous in the captured state, its error already
+    /// lists usable handles. Keep them if the DOM search is ambiguous too.
+    pub(crate) fn ambiguous(&self, target: &str) -> bool {
+        let wanted = plain(target);
+        self.evidence.iter().filter(|r| plain(&r.name).contains(&wanted)).nth(1).is_some()
+    }
+
     /// The actionable elements whose name shares a word with the ask, so a
     /// near miss self-corrects without a blind re-snapshot.
     pub(crate) fn nearest(&self, target: &str) -> Vec<String> {
