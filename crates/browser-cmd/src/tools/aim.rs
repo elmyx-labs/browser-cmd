@@ -28,9 +28,12 @@ pub(crate) async fn point(
     match (&target.r#ref, target.x, target.y) {
         (Some(reference), _, _) => match session.node(reference) {
             Ok(node) => {
-                let mut aimed = sight(session, tab, node, reference).await;
+                // Only a click rechecks the point after moving the pointer.
+                let alternate =
+                    verb == "click" && matches!(session.document.refs.role_for(node), Some("radio" | "link"));
+                let mut aimed = sight(session, tab, node, reference, alternate).await;
                 if shaken(session, tab, reference, &aimed).await {
-                    aimed = sight(session, tab, node, reference).await;
+                    aimed = sight(session, tab, node, reference, alternate).await;
                 }
                 aimed.map_err(|error| Error::Tool(format!("cannot {verb} {reference}: {error}")))
             }
@@ -49,9 +52,15 @@ pub(crate) async fn point(
 }
 
 /// A point on the node a ref or name gave, or what became of the node.
-async fn sight(session: &mut Session, tab: &Tab, node: i64, reference: &str) -> Result<(f64, f64)> {
+async fn sight(
+    session: &mut Session,
+    tab: &Tab,
+    node: i64,
+    reference: &str,
+    alternate: bool,
+) -> Result<(f64, f64)> {
     match find(session, tab, node).await? {
-        Ok(rect) => aim_in(session, tab, node, rect).await,
+        Ok(rect) => aim_in(session, tab, node, rect, alternate).await,
         // Replaced since the state was read, as pages that render
         // twice do. Never rebound silently: the page is read again
         // and the element of the same role and name, if one, named.
@@ -79,16 +88,32 @@ pub(crate) async fn shaken<T>(session: &mut Session, tab: &Tab, reference: &str,
 /// A point on the element that a click will actually reach.
 pub(crate) async fn aim(session: &mut Session, tab: &Tab, node: i64) -> Result<(f64, f64)> {
     let rect = locate(session, tab, node).await?;
-    aim_in(session, tab, node, rect).await
+    aim_in(session, tab, node, rect, false).await
 }
 
-async fn aim_in(session: &mut Session, tab: &Tab, node: i64, rect: Rect) -> Result<(f64, f64)> {
+async fn aim_in(
+    session: &mut Session,
+    tab: &Tab,
+    node: i64,
+    rect: Rect,
+    alternate: bool,
+) -> Result<(f64, f64)> {
     let (width, height) = crate::page::view::viewport(&mut session.document.world, tab).await?;
     let rect = rect
         .visible(width, height)
         .ok_or_else(|| Error::Tool("the element has no visible area in the viewport".into()))?;
     let (x, y) = session.hand.point_in(rect);
     if let Some(cover) = covered_by(session, tab, node, x, y).await? {
+        if alternate {
+            let at = session
+                .document
+                .world
+                .call_on(tab, node, COVERED_BY, vec![json!(x), json!(y), json!(true)])
+                .await?;
+            if let (Some(x), Some(y)) = (at[0].as_f64(), at[1].as_f64()) {
+                return Ok((x, y));
+            }
+        }
         return Err(Error::Tool(format!(
             "element is covered by {cover}; clear it first — click it, press Escape or scroll"
         )));

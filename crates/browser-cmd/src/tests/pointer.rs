@@ -363,6 +363,56 @@ async fn real_chrome_clicks_a_radio_under_its_own_label_tile() {
     .await;
 }
 
+/// A visually hidden radio and the swatch in its label are in different
+/// places. The parent behind the tiny input is not the radio.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_the_exposed_label_of_a_clipped_radio() {
+    let address = serve(
+        r#"<!doctype html><title>t</title>
+        <div style="position:relative;padding:16px" onclick="if(event.target===this) document.title='miss'">
+        <input id=silver type=radio name=color aria-label=Silver
+            style="position:absolute;left:2px;top:2px;width:1px;height:1px;clip-path:inset(50%)">
+        <label for=silver style="display:inline-block"><img width=32 height=32 alt="" title=Silver></label>
+        </div><input id=black type=radio name=color><label for=black>Black</label>"#
+            .into(),
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Silver" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session
+            .execute(
+                "eval",
+                json!({ "expression": "silver.checked && !black.checked && document.title === 't'" }),
+            )
+            .await;
+        assert!(read.output.contains("true"), "{}", read.output);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_a_clipped_radio_with_another_control_over_its_label() {
+    let address = serve(
+        r#"<!doctype html><title>t</title>
+        <div style="position:relative;padding:16px">
+        <input id=silver type=radio name=color aria-label=Silver
+            style="position:absolute;left:2px;top:2px;width:1px;height:1px;clip-path:inset(50%)">
+        <label for=silver style="display:block;width:60px;height:30px"><button style="width:100%;height:100%" onclick="document.title='wrong'">Help</button></label>
+        </div>"#.into(),
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Silver" })).await;
+        assert!(!clicked.ok && clicked.output.contains("element is covered by"), "{}", clicked.output);
+        let read = session
+            .execute("eval", json!({ "expression": "!silver.checked && document.title === 't'" }))
+            .await;
+        assert!(read.output.contains("true"), "{}", read.output);
+    })
+    .await;
+}
+
 /// A panel with a control of its own laid over a field is not the field's,
 /// even when it shares the field's wrapper: still refused as a cover.
 #[tokio::test]
@@ -492,6 +542,30 @@ async fn real_chrome_clicks_an_empty_link_through_the_row_text_laid_over_it() {
         assert!(clicked.ok, "{}", clicked.output);
         let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
         assert!(read.output.contains("picked 0"), "{}", read.output);
+    })
+    .await;
+}
+
+/// The middle of a row is another element's. A narrow, exposed strip
+/// still belongs to the link and a real pointer there reaches it alone.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_the_exposed_part_of_a_link_instead_of_its_cover() {
+    let address = serve(
+        r#"<!doctype html><title>t</title>
+        <div style="position:relative;width:700px;height:74px">
+        <div role=link tabindex=0 aria-label="Select flight" style="position:absolute;inset:0"
+             onclick="document.title=event.isTrusted?'selected':'untrusted'"></div>
+        <span id=over style="position:absolute;inset:0 0 0 12px">3 stops</span>
+        <button style="position:absolute;right:0" onclick="document.title='details'">Details</button></div>
+        <script>over.addEventListener('click', () => document.title='wrong');</script>"#
+            .into(),
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Select flight" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "document.title" })).await;
+        assert!(read.output.contains("selected"), "{}", read.output);
     })
     .await;
 }
