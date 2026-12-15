@@ -5,6 +5,9 @@
 Commands that reach what they were aimed at, and say so when they did not.
 
 - `browser-cmd --session NAME COMMAND` selects a session for one command or batch.
+- A `click` that closes its own tab is no longer refused when the browser does not answer the release that
+  closed it ("Session with given id not found", or an outcome unknown after 20 s): the tab being gone is the
+  answer, and the reply says the tab closed and where the session is now.
 - On Windows the command that starts the daemon no longer hands it the pipes its caller reads: a program
   that captured the output waited until the daemon stopped, 15 minutes later or never.
 - When a name fits several controls, the refusal keeps their refs even when a text search also
