@@ -160,8 +160,11 @@ mod tests {
         assert!(file(&workspace, "missing/state.json").is_err());
 
         save_private(&path, b"one").unwrap();
+        // Windows refuses to replace a file another handle holds open.
+        #[cfg(unix)]
         let previous = std::fs::File::open(&path).unwrap();
         save_private(&path, b"two").unwrap();
+        #[cfg(unix)]
         assert_eq!(std::io::read_to_string(previous).unwrap(), "one");
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
         let blocked = workspace.join("sub");

@@ -167,6 +167,8 @@ mod tests {
             files: vec!["/work/browser-0001.png".into()],
         }));
         report.files(Some("/work/.browser-cmd/traces/1.txt".into()));
+        // A path with no drive gets the current one on Windows.
+        let whole = |path: &str| std::path::absolute(path).unwrap();
         assert_eq!(
             report.finish("click", &Ok(())).unwrap(),
             json!({
@@ -176,7 +178,7 @@ mod tests {
                 "url": "http://a.test/",
                 "title": "Shop",
                 "elements": [{ "ref": "@e1a.1", "role": "button", "name": "Buy" }],
-                "files": ["/work/browser-0001.png", "/work/.browser-cmd/traces/1.txt"],
+                "files": [whole("/work/browser-0001.png"), whole("/work/.browser-cmd/traces/1.txt")],
             })
         );
         let mut pageless = Report::new(true);
