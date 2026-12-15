@@ -368,6 +368,31 @@ async fn real_chrome_follows_a_window_a_key_opens_and_returns_when_it_closes() {
 
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_returns_from_a_window_that_closes_a_moment_after_the_click() {
+    for wait in [0, 20] {
+        let address = serve(format!(
+            r#"<!doctype html><meta charset=utf-8><title>t</title>
+            <a href="/popup" target="_blank" id=a>Open popup</a>
+            <button onclick="setTimeout(() => window.close(), {wait})">Close me</button>
+            <script>onload = () => a.focus()</script>"#
+        ));
+        on_page(address, async |session, _| {
+            let pressed = session.execute("press", json!({ "key": "Enter" })).await;
+            assert!(pressed.output.contains("A new tab t2 opened at"), "{}", pressed.output);
+            let closed = session.execute("click", json!({ "ref": "Close me" })).await;
+            assert!(closed.ok, "after {wait} ms: {}", closed.output);
+            assert!(
+                closed.output.contains("This tab closed; switched to"),
+                "after {wait} ms: {}",
+                closed.output
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
 async fn real_chrome_closing_the_active_tab_switches_to_the_one_left_last() {
     let address = serve("<!doctype html><title>t</title><p>page".to_owned());
     on_page(address, async |session, _| {

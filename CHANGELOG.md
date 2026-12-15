@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- An action whose page closes its tab a moment later, while the page settles, ends on the tab the session
+  was on before and says `This tab closed; switched to …`; it failed with `Session with given id not found`.
+
 ## 0.3.0
 
 Commands that reach what they were aimed at, and say so when they did not.

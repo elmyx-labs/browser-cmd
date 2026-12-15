@@ -300,6 +300,11 @@ pub(crate) async fn follow(holder: &mut impl Holder, tab: &Tab) -> Result<(Tab, 
     if open.iter().any(|page| target_id(page) == tab.target) {
         return Ok((tab.clone(), Vec::new()));
     }
+    returned(holder).await
+}
+
+/// The tab the action was on closed: back on the one this session was on before.
+pub(crate) async fn returned(holder: &mut impl Holder) -> Result<(Tab, Vec<String>)> {
     match fall_back(holder).await? {
         Some((tab, url)) => {
             Ok((tab, vec![format!("This tab closed; switched to {}.", crate::web::shown(&url))]))

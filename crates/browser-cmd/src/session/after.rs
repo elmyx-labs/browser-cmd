@@ -48,9 +48,15 @@ async fn captured(session: &mut Session, tab: &Tab) -> Result<State> {
 pub(crate) async fn after(session: &mut Session, tab: &Tab, action: &str) -> Result<String> {
     // A tab the action opened is where a person would now be looking, and one
     // it closed is gone: either way the state is of the tab followed to.
-    let (tab, followed) = crate::tabs::follow(session, tab).await?;
+    let (mut tab, mut followed) = crate::tabs::follow(session, tab).await?;
+    let mut settled = settle_notes(session, &tab).await;
+    // A page can also close its tab a moment after the action, while it settles.
+    if !tab.attached() {
+        (tab, followed) = crate::tabs::returned(session).await?;
+        settled = settle_notes(session, &tab).await;
+    }
     let tab = &tab;
-    let (landed, mut notes, over) = settle_notes(session, tab).await;
+    let (landed, mut notes, over) = settled;
     notes.splice(0..0, followed);
     if std::mem::take(&mut session.book.lost) {
         notes.insert(
