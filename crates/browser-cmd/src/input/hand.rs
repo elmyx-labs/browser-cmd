@@ -254,7 +254,13 @@ impl Hand {
             }
             self.event(tab, "mousePressed", x, y, Some(("left", count)), true).await?;
             self.pause(tempo::HOLD).await;
-            self.event(tab, "mouseReleased", x, y, Some(("left", count)), true).await?;
+            let released = self.event(tab, "mouseReleased", x, y, Some(("left", count)), true).await;
+            // A click that closes its own tab is not always answered: the tab
+            // went on the release, before the browser said it took it.
+            if released.is_err() && !(tab.attached() && tab.cdp.target_exists(&tab.target).await?) {
+                return Ok(());
+            }
+            released?;
         }
         Ok(())
     }
