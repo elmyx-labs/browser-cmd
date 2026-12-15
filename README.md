@@ -75,7 +75,7 @@ Claude Code or `/reload` in Pi before the command appears). From then on any tas
 is yours; the skill tells you how.
 
 The installer verifies the release's SHA-256 checksum and puts `browser-cmd` in `~/.local/bin`
-(`BROWSER_CMD_INSTALL_DIR` changes it, `BROWSER_CMD_INSTALL_VERSION=v0.2.0` pins a release,
+(`BROWSER_CMD_INSTALL_DIR` changes it, `BROWSER_CMD_INSTALL_VERSION=v0.3.0` pins a release,
 `--no-skills` installs only the binary). macOS and Linux, x86_64 and arm64. browser-cmd needs **Google
 Chrome** (stable) and finds it in the usual install locations or on `PATH`; otherwise set
 `BROWSER_CMD_EXECUTABLE`. Google publishes no Chrome for arm64 Linux: there, install Chromium and name it
@@ -113,11 +113,11 @@ cargo install --locked --git https://github.com/elmyx-labs/browser-cmd browser-c
 - **The page after every action.** An action prints the full tree on a new page and only what changed on a
   page already shown, so the agent needs no separate snapshot call between steps.
 - **Signed in once, used anywhere.** `state save` writes a sign-in to a file and `state load` brings it to
-  a headless browser on a server or in CI.
+  a headless browser on a server or in CI, or to a [browser running elsewhere](docs/remote-browser.md).
 - **Kept to the sites you name.** `sites` limits where the agent may act, `sites_only` where its tabs may
   go at all, and `deny` which commands the daemon runs. [Security](SECURITY.md) says what each covers.
 - **Several agents at once.** Each workspace gets its own session and tabs on one warm daemon, with no
-  flag to pass.
+  flag to pass. `--session NAME` names another, and `isolated` gives each session cookies of its own.
 - **Commands at the level of the task.** `choose` for autocompletes, `extract` for rows, `pages` to read a
   dozen URLs in one call, `evidence`, `verify` and kept tabs to show what the agent saw, not just say it.
 - **One binary, any agent.** A CLI is the one interface every coding agent already has. No SDK, no MCP
@@ -198,9 +198,11 @@ explains the two protocols and the differences in their scores.
 
 - [Your agent](docs/agents.md) — setup for Claude Code, Codex, Gemini CLI, opencode, Pi, Hermes and Goose
 - [Using your own Chrome](docs/your-chrome.md) — attach the agent to a Chrome you signed in to
+- [Remote browsers](docs/remote-browser.md) — attach to a browser on another machine or service
 - [Commands](docs/commands.md) — every command, argument and output mode
 - [Configuration](docs/configuration.md) — `BROWSER_CMD_*` variables and where files go
 - [Security](SECURITY.md) — what the daemon exposes and what an agent can reach
+- [Measured](docs/measured.md) — timings, leftover processes and output sizes, and how to repeat them
 - [Architecture](ARCHITECTURE.md) — the layers of the binary
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) — working on browser-cmd
 - [Where Desire Paths Lead](https://bes-dev.com/posts/where-desire-paths-lead/) — how browser-cmd was designed

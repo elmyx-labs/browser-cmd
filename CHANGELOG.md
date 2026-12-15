@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Commands that reach what they were aimed at, and say so when they did not.
 
 - `browser-cmd --session NAME COMMAND` selects a session for one command or batch.
-
 - When a name fits several controls, the refusal keeps their refs even when a text search also
   finds multiple matches. If a scroll text search misses a panel name followed by a direction
   and a distance, it suggests the wheel command for the unique matching ref.
@@ -17,7 +18,6 @@
   restored cookie values. A malformed record can no longer silently store the word undefined.
 - A click can reach a clipped radio through its own label. A drag between matching handles in
   a sortable list crosses the target midpoint in the direction of travel.
-
 - A headless browser no longer leaves a site's service worker held when the browser starts it again: a
   navigation that goes through the worker (a loaded Google Maps opened at another of its addresses) was
   refused with "did not start answering" in 0.2.0. A service or shared worker has one session, the
