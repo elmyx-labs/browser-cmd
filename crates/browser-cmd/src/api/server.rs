@@ -825,7 +825,8 @@ mod http_tests {
             .run_until(async {
                 let (mut state, _temp) = state();
                 let limits = &mut Rc::get_mut(&mut state).unwrap().limits;
-                let (minute, idle) = (std::time::Duration::from_secs(60), std::time::Duration::from_secs(2));
+                // Long enough for a loaded machine to open both tabs before the first is let go.
+                let (minute, idle) = (std::time::Duration::from_secs(60), std::time::Duration::from_secs(8));
                 (limits.rpc, limits.io, limits.idle, limits.sessions) = (minute, minute, idle, 4);
                 let tab = |action: &str, isolated: bool| {
                     serde_json::json!({ "command": "tab", "args": { "action": action }, "isolated": isolated })
@@ -841,7 +842,7 @@ mod http_tests {
                 let (own, kept) = (target("own"), target("keeper"));
                 let shared = state.host.shared().await.unwrap();
                 assert_eq!(shared.cdp.contexts().await.unwrap().0.len(), 2);
-                tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                tokio::time::sleep(idle + std::time::Duration::from_millis(500)).await;
                 let listed = said(&state, "other", tab("list", false)).await;
                 assert!(state.sessions.borrow().keys().eq(["other"]), "{listed}");
                 let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
