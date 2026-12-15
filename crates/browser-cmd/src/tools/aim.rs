@@ -28,20 +28,13 @@ pub(crate) async fn point(
     match (&target.r#ref, target.x, target.y) {
         (Some(reference), _, _) => match session.node(reference) {
             Ok(node) => {
-                let aimed = match find(session, tab, node).await {
-                    Ok(Ok(rect)) => aim_in(session, tab, node, rect).await,
-                    // Replaced since the state was read, as pages that render
-                    // twice do. Never rebound silently: the page is read again
-                    // and the element of the same role and name, if one, named.
-                    Ok(Err(stale)) => {
-                        session.document.state(tab, false, true).await?;
-                        Err(Error::Tool(match session.document.refs.renamed(reference) {
-                            Some(now) => format!("{stale}; the page re-rendered it, and it is now {now}"),
-                            None => stale,
-                        }))
-                    }
-                    Err(error) => Err(error),
-                };
+                // Only a click rechecks the point after moving the pointer.
+                let alternate =
+                    verb == "click" && matches!(session.document.refs.role_for(node), Some("radio" | "link"));
+                let mut aimed = sight(session, tab, node, reference, alternate).await;
+                if shaken(session, tab, reference, &aimed).await {
+                    aimed = sight(session, tab, node, reference, alternate).await;
+                }
                 aimed.map_err(|error| Error::Tool(format!("cannot {verb} {reference}: {error}")))
             }
             // A name not in the accessibility tree may be a role-less custom
@@ -58,19 +51,69 @@ pub(crate) async fn point(
     }
 }
 
+/// A point on the node a ref or name gave, or what became of the node.
+async fn sight(
+    session: &mut Session,
+    tab: &Tab,
+    node: i64,
+    reference: &str,
+    alternate: bool,
+) -> Result<(f64, f64)> {
+    match find(session, tab, node).await? {
+        Ok(rect) => aim_in(session, tab, node, rect, alternate).await,
+        // Replaced since the state was read, as pages that render
+        // twice do. Never rebound silently: the page is read again
+        // and the element of the same role and name, if one, named.
+        Err(stale) => {
+            session.document.state(tab, false, true).await?;
+            Err(Error::Tool(match session.document.refs.renamed(reference) {
+                Some(now) => format!("{stale}; the page re-rendered it, and it is now {now}"),
+                None => stale,
+            }))
+        }
+    }
+}
+
+/// Whether to look once more, the page having come to rest: a frame attached
+/// or loaded meanwhile moved the tab's epoch under a look taken before any
+/// press, and the document the target is in still stands.
+pub(crate) async fn shaken<T>(session: &mut Session, tab: &Tab, reference: &str, looked: &Result<T>) -> bool {
+    let shaken = matches!(looked, Err(Error::DocumentChanged)) && session.node(reference).is_ok();
+    if shaken {
+        session.settle(tab).await;
+    }
+    shaken
+}
+
 /// A point on the element that a click will actually reach.
 pub(crate) async fn aim(session: &mut Session, tab: &Tab, node: i64) -> Result<(f64, f64)> {
     let rect = locate(session, tab, node).await?;
-    aim_in(session, tab, node, rect).await
+    aim_in(session, tab, node, rect, false).await
 }
 
-async fn aim_in(session: &mut Session, tab: &Tab, node: i64, rect: Rect) -> Result<(f64, f64)> {
+async fn aim_in(
+    session: &mut Session,
+    tab: &Tab,
+    node: i64,
+    rect: Rect,
+    alternate: bool,
+) -> Result<(f64, f64)> {
     let (width, height) = crate::page::view::viewport(&mut session.document.world, tab).await?;
     let rect = rect
         .visible(width, height)
         .ok_or_else(|| Error::Tool("the element has no visible area in the viewport".into()))?;
     let (x, y) = session.hand.point_in(rect);
     if let Some(cover) = covered_by(session, tab, node, x, y).await? {
+        if alternate {
+            let at = session
+                .document
+                .world
+                .call_on(tab, node, COVERED_BY, vec![json!(x), json!(y), json!(true)])
+                .await?;
+            if let (Some(x), Some(y)) = (at[0].as_f64(), at[1].as_f64()) {
+                return Ok((x, y));
+            }
+        }
         return Err(Error::Tool(format!(
             "element is covered by {cover}; clear it first — click it, press Escape or scroll"
         )));
@@ -82,6 +125,9 @@ async fn aim_in(session: &mut Session, tab: &Tab, node: i64, rect: Rect) -> Resu
 async fn clickable_by_text(session: &mut Session, tab: &Tab, text: &str) -> Result<Option<i64>> {
     let found = session.document.world.node_result(tab, None, CLICKABLE, vec![json!(text)]).await?;
     if let Some(detail) = found.detail {
+        if session.document.refs.ambiguous(text) {
+            return Ok(None);
+        }
         return Err(Error::Tool(format!("{text:?} matches several clickable things: {detail}")));
     }
     Ok(found.node)

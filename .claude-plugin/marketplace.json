@@ -3,11 +3,11 @@
   "owner": {
     "name": "elmyx-labs"
   },
-  "description": "browser-cmd for Claude Code",
+  "description": "browser-cmd: a real Chrome for AI agents, driven from the shell",
   "plugins": [
     {
       "name": "browser-cmd",
-      "source": "./plugin",
+      "source": "./",
       "description": "The operating skill for browser-cmd."
     }
   ]

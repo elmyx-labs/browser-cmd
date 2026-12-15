@@ -180,6 +180,17 @@ impl World {
                 .map(|p| &p["value"])
         };
         let node = property("node").ok_or_else(|| Error::Tool("node query omitted its node field".into()))?;
+        // The text over an empty link can stand for it only when the common
+        // parent handles the click and neither branch intercepts it.
+        let id = |name| property(name)?.get("objectId")?.as_str();
+        if let (Some(parent), Some(face), Some(target)) =
+            (id("clickParent"), id("clickFace"), id("clickTarget"))
+            && listens(tab, parent, false).await == Some(true)
+            && listens(tab, face, true).await == Some(false)
+            && listens(tab, target, true).await == Some(false)
+        {
+            return Ok(NodeResult { node: None, detail: None });
+        }
         let detail = property("detail").and_then(|value| value["value"].as_str()).map(str::to_owned);
         let node = match node["subtype"] == "null" {
             true => None,
@@ -241,6 +252,22 @@ pub(crate) async fn call_in(tab: &Tab, context: i64, function: &str, arguments: 
         "objectGroup": group.name, "returnByValue": true, "awaitPromise": true,
     });
     tab.call("Runtime.callFunctionOn", params).await
+}
+
+/// Include listeners installed in the page world, invisible to our isolated
+/// world. If the browser cannot tell, the cover stands.
+async fn listens(tab: &Tab, object: &str, branch: bool) -> Option<bool> {
+    let depth = if branch { -1 } else { 1 };
+    let params = json!({ "objectId": object, "depth": depth, "pierce": true });
+    let answer = tab.call("DOMDebugger.getEventListeners", params).await.ok()?;
+    Some(answer["listeners"].as_array()?.iter().any(|listener| {
+        listener["type"] == "click"
+            || branch
+                && matches!(
+                    listener["type"].as_str(),
+                    Some("mousedown" | "mouseup" | "pointerdown" | "pointerup" | "contextmenu" | "dblclick")
+                )
+    }))
 }
 
 async fn resolve(tab: &Tab, context: i64, node: i64, group: &Objects) -> Result<String> {

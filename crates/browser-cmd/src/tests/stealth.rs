@@ -319,3 +319,78 @@ async fn a_page_sees_the_browser_and_the_hand_an_ordinary_chrome_shows() {
     )
     .await;
 }
+
+/// A site under a service worker. Every document goes through the worker;
+/// `/seen` is answered by the worker itself, after a request of its own to
+/// `/asked`; `/shared.js` is a shared worker that asks for `/asked` too. The
+/// user agents of the requests for `/asked` are kept, newest last.
+fn serve_under_a_service_worker() -> (std::net::SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    let page = "<!doctype html><script>navigator.serviceWorker.register('/sw.js')</script>";
+    let worker = "addEventListener('install', () => skipWaiting());\
+        addEventListener('activate', event => event.waitUntil(clients.claim()));\
+        addEventListener('fetch', event => new URL(event.request.url).pathname === '/seen' && event.respondWith(\
+            fetch('/asked').then(() => new Response('<!doctype html><p>answered</p>', {headers: {'Content-Type': 'text/html'}}))));";
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let mut request = [0_u8; 8192];
+                let read = std::io::Read::read(&mut stream, &mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                let path = request.split_whitespace().nth(1).unwrap_or_default();
+                if path == "/asked" {
+                    let agent =
+                        request.lines().find(|line| line.to_ascii_lowercase().starts_with("user-agent:"));
+                    kept.lock().unwrap().push(agent.unwrap_or_default().to_owned());
+                }
+                let shared = "onconnect = event => fetch('/asked').then(() => event.ports[0].postMessage(1))";
+                let (kind, body) = match path {
+                    "/sw.js" => ("text/javascript", worker),
+                    "/shared.js" => ("text/javascript", shared),
+                    _ => ("text/html", page),
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {kind}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+            });
+        }
+    });
+    (address, asked)
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_service_worker_that_starts_again_answers_and_asks_under_the_identity() {
+    let (address, asked) = serve_under_a_service_worker();
+    on_page(address, async |session, _| {
+        let tab = session.current().await.unwrap();
+        let controlled = "navigator.serviceWorker.ready.then(() => new Promise(done => navigator.serviceWorker.controller \
+            ? done(true) : navigator.serviceWorker.addEventListener('controllerchange', () => done(true))))";
+        tab.call("Runtime.evaluate", json!({"awaitPromise": true, "expression": controlled})).await.unwrap();
+        let shared = "new Promise(done => new SharedWorker('/shared.js').port.onmessage = done).then(() => true)";
+        tab.call("Runtime.evaluate", json!({"awaitPromise": true, "expression": shared})).await.unwrap();
+        let named = |agent: &str| agent.contains("Chrome/") && !agent.contains("Headless");
+        assert!(named(&asked.lock().unwrap()[0]), "a shared worker: {asked:?}");
+        for round in 0..3 {
+            // A worker the browser stopped is started again by the next request
+            // of its site; the first round asks the one that never stopped.
+            if round > 0 {
+                tab.call("ServiceWorker.enable", json!({})).await.unwrap();
+                tab.call("ServiceWorker.stopAllWorkers", json!({})).await.unwrap();
+                tab.call("ServiceWorker.disable", json!({})).await.unwrap();
+            }
+            let shown = session.execute("navigate", json!({"url": format!("http://{address}/seen")})).await;
+            assert!(shown.ok, "round {round}: {}", shown.output);
+            let agent = asked.lock().unwrap().last().cloned().unwrap_or_default();
+            assert!(named(&agent), "round {round}: {agent}");
+        }
+        assert_eq!(asked.lock().unwrap().len(), 4);
+    })
+    .await;
+}

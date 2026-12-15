@@ -1,3 +1,14 @@
+/// Windows has no ps or kill: the daemon at the test's own address is asked to stop.
+#[cfg(windows)]
+pub(crate) fn stop_owned_daemon(addr: &str) {
+    let stop = std::process::Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+        .arg("stop")
+        .env("BROWSER_CMD_ADDR", addr)
+        .output();
+    stop.expect("the CLI runs");
+}
+
+#[cfg(unix)]
 pub(crate) fn stop_owned_daemon(addr: &str) {
     fn matches(command: &str, addr: &str) -> bool {
         let mut words = command.split_whitespace();

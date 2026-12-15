@@ -1,9 +1,12 @@
 function(wanted) {
     if (this.tagName !== 'SELECT') return { error: 'not a native select; click it, then click the option' };
     const options = Array.from(this.options);
-    const lower = wanted.trim().toLowerCase();
-    const match = options.find((o) => o.text.trim().toLowerCase() === lower || o.value.toLowerCase() === lower)
-        || options.find((o) => o.text.toLowerCase().includes(lower));
+    // A page writes its spaces as it likes — non-breaking, narrow, several — and
+    // whoever types the option writes one ordinary space.
+    const plain = (s) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+    const lower = plain(wanted);
+    const match = options.find((o) => plain(o.text) === lower || o.value.toLowerCase() === lower)
+        || options.find((o) => plain(o.text).includes(lower));
     if (!match) return { error: 'no such option', options: options.map((o) => o.text.trim()).slice(0, 60) };
     const disabled = (o) => o.disabled || o.parentElement?.tagName === 'OPTGROUP' && o.parentElement.disabled;
     if (this.matches(':disabled')) return { error: 'the select is disabled' };

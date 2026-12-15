@@ -57,17 +57,20 @@ pub(crate) async fn choose(session: &mut Session, args: Value) -> Result<String>
             unsure(reference, wanted, &names, listed.len())
         })?;
         let text = &listed[index].text;
-        if let Some(now) = enter(session, &tab, reference, text).await? {
+        if let Some(now) = enter(session, &tab, reference, text).await?.1 {
             return Err(Error::Tool(format!("typed {text:?} into {reference}, but it reads {now:?}")));
         }
         let did = format!("Chose {text:?} in {reference} from its list of {}", listed.len());
         return after(session, &tab, &did).await;
     }
     // A key dropped while the page was busy is a different word to search for.
-    if enter(session, &tab, reference, &args.text).await?.is_some() {
-        enter(session, &tab, reference, &args.text).await?;
+    let mut typed = enter(session, &tab, reference, &args.text).await?;
+    if typed.1.is_some() {
+        typed = enter(session, &tab, reference, &args.text).await?;
     }
-    let options = suggestions(session, &tab, node, &args.text, &words).await?;
+    // The list is the one of the field that took the text, which a combobox
+    // that opens a dialog to type in is not.
+    let options = suggestions(session, &tab, typed.0, &args.text, &words).await?;
     if options.is_empty() {
         let limit = session.settings().limits.new_text;
         let said =
@@ -95,9 +98,8 @@ pub(crate) async fn choose(session: &mut Session, args: Value) -> Result<String>
             session.document.state(&tab, false, true).await?;
             let mut names = Vec::new();
             for index in close {
-                let found =
-                    session.document.world.node_result(&tab, None, OPTION, vec![json!(index)]).await?;
-                let handle = found.node.and_then(|node| session.document.refs.handle_for(node));
+                let node = current_option(session, &tab, index).await?;
+                let handle = session.document.refs.handle_for(node);
                 let handle = handle.map_or_else(String::new, |handle| format!("@{handle} "));
                 names.push(format!("{handle}{:?}", options[index].text));
             }
@@ -152,7 +154,7 @@ async fn suggestions(
             && seen["quiet"].as_f64().is_some_and(|quiet| quiet >= QUIET_MS)
             || typed.elapsed() >= ARRIVE
         {
-            return Ok(options.into_iter().filter(|option| !option.key.is_empty()).collect());
+            return Ok(options);
         }
         if options.is_empty()
             && !nudged
@@ -167,6 +169,17 @@ async fn suggestions(
     }
 }
 
+/// The same suggestion we ranked, even if the widget has reused its node.
+async fn current_option(session: &mut Session, tab: &Tab, index: usize) -> Result<i64> {
+    session
+        .document
+        .world
+        .node_result(tab, None, OPTION, vec![json!(index)])
+        .await?
+        .node
+        .ok_or(Error::DocumentChanged)
+}
+
 /// Click the suggestion, and if that does not take while the field still has
 /// focus, walk the list with ArrowDown to it and press Enter — only once it is
 /// the active one, so the Enter picks it rather than sending the form.
@@ -178,23 +191,23 @@ async fn pick(
     key: &str,
     count: usize,
 ) -> Result<(Value, &'static str)> {
-    let option = session.document.world.node_result(tab, None, OPTION, vec![json!(index)]).await?.node;
+    let option = current_option(session, tab, index).await?;
     let mut did = "could not reach";
-    if let Some(option) = option
-        && let Ok((x, y)) = aim(session, tab, option).await
-    {
-        session.hand.move_to(tab, x, y).await?;
+    if let Ok((x, y)) = aim(session, tab, option).await {
+        session.hand.prepare_press(tab, x, y).await?;
         if covered_by(session, tab, option, x, y).await?.is_none() {
+            current_option(session, tab, index).await?;
             session.hand.press(tab, x, y, 1).await?;
             did = "clicked";
         }
     }
     let wait = if did == "clicked" { COMMIT_WAIT } else { Duration::ZERO };
     let mut seen = taken(session, tab, node, index, key, wait).await?;
-    if !seen["how"].is_null() || seen["focused"] != true {
+    if !seen["how"].is_null() || seen["focused"] != true || seen["open"] != true {
         return Ok((seen, did));
     }
     for _ in 0..=count {
+        current_option(session, tab, index).await?;
         if seen["active"] == json!(index) {
             press(tab, &mut session.hand, "Enter").await?;
             return Ok((taken(session, tab, node, index, key, COMMIT_WAIT).await?, "keyboard"));
@@ -241,7 +254,6 @@ fn sure(options: &[Suggestion], query: &str) -> std::result::Result<usize, Vec<u
         .collect();
     ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
     match ranked.as_slice() {
-        [(100, index), ..] => Ok(*index),
         [(best, index), rest @ ..] if *best >= SURE && rest.first().is_none_or(|next| next.0 < *best) => {
             Ok(*index)
         }
@@ -316,6 +328,7 @@ mod tests {
 
     #[test]
     fn one_sure_match_is_picked_and_a_tie_or_a_guess_is_asked_about() {
+        assert_eq!(sure(&options(&["paris", "paris"]), "paris"), Err(vec![0, 1]));
         let places = options(&["raleigh nc usa", "raleigh ms usa", "raleigh hills or usa"]);
         assert_eq!(sure(&places, "raleigh ms"), Ok(1));
         assert_eq!(sure(&places, "raleigh ms usa"), Ok(1));

@@ -221,7 +221,7 @@ pub const CATALOGUE: &[Command] = &[
     },
     Command {
         name: "scroll",
-        usage: "[@ref | X,Y] [up|down|left|right|bottom|top|TEXT] [amount=PX]",
+        usage: "[@ref | X,Y] [up|down|left|right [PX]|bottom|top|TEXT] [amount=PX]",
         about: "Turn the wheel over the page, or scroll to an edge until the page stops growing — which \
                 loads a whole infinite list in one call. Any other text brings the first element bearing \
                 it into view. With a ref and no direction it scrolls that element into view; with a ref \
@@ -231,16 +231,23 @@ pub const CATALOGUE: &[Command] = &[
         parse: |rest| {
             let mut words = rest.to_vec();
             let amount = words.iter().position(|word| word.starts_with("amount=")).map(|at| words.remove(at));
+            let whole = || Error::Config("scroll amount must be a whole number of pixels".into());
+            let number = |word: &&String| word.parse::<i64>().is_ok();
             let handle = words.iter().position(|word| word.starts_with('@')).map(|at| words.remove(at));
             // A point leads, as the usage line puts it, so text with a comma in it stays text.
             let point = words.first().map(|word| spot(word)).filter(|target| target.get("x").is_some());
             if point.is_some() {
                 words.remove(0);
             }
-            let mut args = match words.first().map(String::as_str) {
+            // A number after a direction is how far, as `amount=` is; alone it is text to scroll to, as it was.
+            let mut amounts: Vec<&str> = amount.iter().map(|amount| &amount["amount=".len()..]).collect();
+            let mut args = match words.split_first().map(|(first, rest)| (first.as_str(), rest)) {
                 None => json!({}),
-                Some(edge @ ("bottom" | "top")) => json!({ "to": edge }),
-                Some(direction @ ("up" | "down" | "left" | "right")) => json!({ "direction": direction }),
+                Some((edge @ ("bottom" | "top"), _)) => json!({ "to": edge }),
+                Some((direction @ ("up" | "down" | "left" | "right"), rest)) => {
+                    amounts.extend(rest.iter().filter(number).map(String::as_str));
+                    json!({ "direction": direction })
+                }
                 Some(_) => json!({ "to": words.join(" ") }),
             };
             if let Some(handle) = handle {
@@ -249,11 +256,10 @@ pub const CATALOGUE: &[Command] = &[
             for (key, value) in point.as_ref().and_then(Value::as_object).into_iter().flatten() {
                 args[key] = value.clone();
             }
-            if let Some(amount) = amount {
-                let pixels = amount["amount=".len()..]
-                    .parse::<u32>()
-                    .map_err(|_| Error::Config("scroll amount must be a whole number of pixels".into()))?;
-                args["amount"] = json!(pixels);
+            match amounts[..] {
+                [] => {}
+                [pixels] => args["amount"] = json!(pixels.parse::<u32>().map_err(|_| whole())?),
+                _ => return Err(whole()),
             }
             Ok(args)
         },
@@ -469,6 +475,38 @@ pub const CATALOGUE: &[Command] = &[
         run: run!(crate::tools::files::upload),
     },
     Command {
+        name: "state",
+        usage: "save|load FILE [site=HOST…]",
+        about: "Save the browser's sign-ins to a file in the workspace, or load them from one. save \
+                writes the browser's cookies and the localStorage of the pages this session's tabs \
+                are on, as Playwright's storageState JSON. On Unix only the owner can read it. \
+                On Windows save it in a private directory because it inherits that directory's \
+                permissions. load sets those cookies and puts each origin's localStorage in place \
+                before a tab next loads it. So a \
+                sign-in made once in a window, or in your own Chrome, is there headless, on another \
+                machine or profile. site=HOST, which may be repeated, holds either to those hosts and \
+                their subdomains — name the domain the cookies are set on — and saving from a person's \
+                own Chrome needs it, or BROWSER_CMD_SITES. The answer counts cookies and origins and \
+                names their hosts, never a value; the file is the sign-in itself.",
+        parse: |rest| {
+            let (sites, words): (Vec<&String>, Vec<&String>) =
+                rest.iter().partition(|word| word.starts_with("site="));
+            let [action, file] = words.as_slice() else {
+                return Err(needs("state", "save or load, and a file"));
+            };
+            if !matches!(action.as_str(), "save" | "load") || file.trim().is_empty() {
+                return Err(needs("state", "save or load, and a file"));
+            }
+            let sites: Vec<&str> = sites.iter().map(|site| &site["site=".len()..]).collect();
+            if sites.iter().any(|site| site.trim().trim_matches('.').is_empty()) {
+                return Err(needs("state", "a host after site="));
+            }
+            Ok(json!({ "action": action, "file": file, "site": sites }))
+        },
+        changing: false,
+        run: run!(crate::tools::state::state),
+    },
+    Command {
         name: "eval",
         usage: "EXPRESSION | - [--raw]",
         about: "Evaluate a JavaScript expression in the page and return its JSON value; - reads the \
@@ -524,10 +562,24 @@ pub const CATALOGUE: &[Command] = &[
         usage: "[FIND] [body=true] [max_bytes=N]",
         about: "The data the page fetched for itself — XHR, fetch, event-stream and socket messages — as \
                 untrusted data: the JSON behind a map, a chart, a search or a feed, which says more than \
-                the pixels drawn from it. Lists the responses whose address has FIND; body=true reads \
+                the pixels drawn from it. FIND can include =, as in tbm=map. Lists the responses \
+                whose address has FIND; body=true reads \
                 the newest three, saving a long one whole under .browser-cmd/. The first call on a tab \
                 starts recording unless BROWSER_CMD_NETWORK=1 already did.",
-        parse: find_then_pairs,
+        parse: |rest| match rest.split_first() {
+            // A query fragment such as tbm=map is a literal URL filter.
+            Some((find, flags))
+                if !matches!(find.split_once('='), Some(("find" | "body" | "max_bytes", _))) =>
+            {
+                let mut args = pairs(flags)?;
+                if args.get("find").is_some() && find.contains('=') {
+                    return Err(needs("network", "one address filter"));
+                }
+                args["find"] = json!(find);
+                Ok(args)
+            }
+            _ => pairs(rest),
+        },
         changing: false,
         run: run!(crate::tools::network::network),
     },
@@ -705,10 +757,78 @@ mod tests {
     }
 
     #[test]
-    fn scroll_takes_a_ref_as_a_word() {
+    fn network_filters_can_contain_query_parameters() {
+        let read =
+            |words: &[&str]| arguments("network", &words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        for find in ["tbm=map", "q=Denver", "batchexecute?rpcids=qv9Egd", "rpcids="] {
+            assert_eq!(
+                read(&[find, "body=true", "max_bytes=3000"]).unwrap(),
+                json!({"find":find,"body":true,"max_bytes":3000})
+            );
+        }
+        assert_eq!(read(&["find=tbm=map", "body=true"]).unwrap(), json!({"find":"tbm=map", "body":true}));
+        assert_eq!(read(&["body=true", "max_bytes=3000"]).unwrap(), json!({"body":true, "max_bytes":3000}));
+        assert_eq!(read(&["max_bytes=400"]).unwrap(), json!({"max_bytes":400}));
+    }
+
+    #[test]
+    fn scroll_reads_every_form_of_its_words_and_a_number_after_a_direction_is_the_amount() {
         let scroll = |words: &[&str]| {
             arguments("scroll", &words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
         };
+        let read: &[(&[&str], Value)] = &[
+            (&[], json!({})),
+            (&["down"], json!({"direction":"down"})),
+            (&["up"], json!({"direction":"up"})),
+            (&["left"], json!({"direction":"left"})),
+            (&["right"], json!({"direction":"right"})),
+            (&["down", "amount=500"], json!({"direction":"down", "amount":500})),
+            (&["amount=500", "down"], json!({"direction":"down", "amount":500})),
+            (&["amount=500"], json!({"amount":500})),
+            (&["down", "500"], json!({"direction":"down", "amount":500})),
+            (&["up", "200"], json!({"direction":"up", "amount":200})),
+            (&["left", "40"], json!({"direction":"left", "amount":40})),
+            (&["right", "40"], json!({"direction":"right", "amount":40})),
+            (&["@e1a.3", "down", "300"], json!({"ref":"@e1a.3", "direction":"down", "amount":300})),
+            (&["down", "300", "@e1a.3"], json!({"ref":"@e1a.3", "direction":"down", "amount":300})),
+            (&["640,300", "down", "300"], json!({"x":640.0, "y":300.0, "direction":"down", "amount":300})),
+            (&["top"], json!({"to":"top"})),
+            (&["bottom"], json!({"to":"bottom"})),
+            (&["@e1a.3", "top"], json!({"ref":"@e1a.3", "to":"top"})),
+            (&["640,300"], json!({"x":640.0, "y":300.0})),
+            (&["640,300", "bottom"], json!({"x":640.0, "y":300.0, "to":"bottom"})),
+            (&["Customer reviews"], json!({"to":"Customer reviews"})),
+            (&["4 stops"], json!({"to":"4 stops"})),
+            (&["4", "stops"], json!({"to":"4 stops"})),
+            (&["2014/15 – 61 goals"], json!({"to":"2014/15 – 61 goals"})),
+            (&["Results", "bottom"], json!({"to":"Results bottom"})),
+            (&["down", "there"], json!({"direction":"down"})),
+            (&["bottom", "500"], json!({"to":"bottom"})),
+            (&["2024"], json!({"to":"2024"})),
+            (&["-500"], json!({"to":"-500"})),
+            (&["@e1a.3", "2024"], json!({"ref":"@e1a.3", "to":"2024"})),
+            (&["640,300", "2024"], json!({"x":640.0, "y":300.0, "to":"2024"})),
+        ];
+        for (words, args) in read {
+            assert_eq!(scroll(words).unwrap(), *args, "{words:?}");
+        }
+        let refused: &[&[&str]] = &[
+            &["down", "-500"],
+            &["down", "500", "amount=500"],
+            &["down", "500", "300"],
+            &["down", "amount=far"],
+            &["down", "amount=-5"],
+        ];
+        for words in refused {
+            let refusal = scroll(words).unwrap_err().to_string();
+            assert!(
+                refusal.contains(
+                    "scroll amount must be a whole number of pixels
+usage: browser-cmd scroll "
+                ),
+                "{words:?}: {refusal}"
+            );
+        }
         assert_eq!(scroll(&["@e1a.3"]).unwrap(), json!({"ref":"@e1a.3"}));
         assert_eq!(scroll(&["@e1a.3", "down"]).unwrap(), json!({"ref":"@e1a.3", "direction":"down"}));
         assert_eq!(
@@ -771,6 +891,25 @@ mod tests {
             arguments("type", &["Search".into(), "kettle".into()]).unwrap(),
             json!({"ref":"Search", "text":"kettle", "submit":false})
         );
+    }
+
+    #[test]
+    fn state_takes_what_to_do_a_file_and_the_sites_to_hold_it_to() {
+        let state = |words: &[&str]| {
+            arguments("state", &words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            state(&["save", "state.json"]).unwrap(),
+            json!({"action":"save", "file":"state.json", "site":[]})
+        );
+        assert_eq!(
+            state(&["save", "site=a.test", "state.json", "site=b.test"]).unwrap(),
+            json!({"action":"save", "file":"state.json", "site":["a.test", "b.test"]})
+        );
+        assert!(state(&["load"]).is_err());
+        assert!(state(&["forget", "state.json"]).is_err());
+        assert!(state(&["save", ""]).is_err());
+        assert!(state(&["load", "state.json", "site="]).is_err());
     }
 
     #[test]

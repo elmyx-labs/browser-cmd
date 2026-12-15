@@ -53,12 +53,12 @@ impl Refs {
                 _ => format!("{target} is not a ref in this document; use one from the latest state"),
             });
         }
-        let wanted = target.to_lowercase();
+        let wanted = plain(target);
         let named = |exact: bool| -> Vec<&Reference> {
             self.evidence
                 .iter()
                 .filter(|reference| {
-                    let name = reference.name.to_lowercase();
+                    let name = plain(&reference.name);
                     if exact { name == wanted } else { name.contains(&wanted) }
                 })
                 .collect()
@@ -99,6 +99,13 @@ impl Refs {
         }
     }
 
+    /// If this name was ambiguous in the captured state, its error already
+    /// lists usable handles. Keep them if the DOM search is ambiguous too.
+    pub(crate) fn ambiguous(&self, target: &str) -> bool {
+        let wanted = plain(target);
+        self.evidence.iter().filter(|r| plain(&r.name).contains(&wanted)).nth(1).is_some()
+    }
+
     /// The actionable elements whose name shares a word with the ask, so a
     /// near miss self-corrects without a blind re-snapshot.
     pub(crate) fn nearest(&self, target: &str) -> Vec<String> {
@@ -129,6 +136,12 @@ impl Refs {
     }
 }
 
+/// A name as it is compared: a page writes its spaces as it likes — non-breaking,
+/// narrow, several — and whoever types the name writes one ordinary space.
+fn plain(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 fn fitting<'a>(found: &[&'a Reference], roles: &[&str]) -> Vec<&'a Reference> {
     found.iter().filter(|reference| roles.contains(&reference.role.as_str())).copied().collect()
 }
@@ -156,6 +169,16 @@ mod tests {
         assert!(refs.resolve("@ezz.9", &[]).unwrap_err().contains("not a ref"));
         assert_eq!(refs.resolve("doc", &["link"]), Err(ambiguous.clone()), "a role narrows only to one");
         assert_eq!(refs.resolve("doc", &["button"]), Err(ambiguous), "and never to none");
+    }
+
+    #[test]
+    fn a_name_is_found_whatever_spaces_the_page_wrote_it_with() {
+        let mut refs = Refs::default();
+        let mut nodes = nodes();
+        nodes[2]["name"]["value"] = json!("36\u{a0}mo. at 8:25\u{202f}PM");
+        refs.render(&[("main".to_owned(), "page".to_owned(), nodes)], false, true).unwrap();
+        assert_eq!(refs.resolve("36 mo. at 8:25 PM", &[]), Ok(3), "exact");
+        assert_eq!(refs.resolve("at  8:25 pm", &[]), Ok(3), "a part of the name");
     }
 
     #[test]

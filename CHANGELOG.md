@@ -1,5 +1,108 @@
 # Changelog
 
+## 0.3.0
+
+Commands that reach what they were aimed at, and say so when they did not.
+
+- `browser-cmd --session NAME COMMAND` selects a session for one command or batch.
+- A `click` that closes its own tab is no longer refused when the browser does not answer the release that
+  closed it ("Session with given id not found", or an outcome unknown after 20 s): the tab being gone is the
+  answer, and the reply says the tab closed and where the session is now.
+- On Windows the command that starts the daemon no longer hands it the pipes its caller reads: a program
+  that captured the output waited until the daemon stopped, 15 minutes later or never.
+- When a name fits several controls, the refusal keeps their refs even when a text search also
+  finds multiple matches. If a scroll text search misses a panel name followed by a direction
+  and a distance, it suggests the wheel command for the unique matching ref.
+- `network` accepts a leading query fragment containing `=` as an address filter. Its options
+  `find=`, `body=` and `max_bytes=` keep their meanings.
+- `choose` skips decorative rows without shifting the click to a different option, refuses
+  duplicate exact matches and stops sending keys when the list has closed. A row whose text
+  changed after ranking is checked again before returning a ref or sending input.
+- `pages` retries a read once if the document changes during capture, without repeating navigation.
+- `state load` validates cookie and local storage records before applying them and checks the
+  restored cookie values. A malformed record can no longer silently store the word undefined.
+- A click can reach a clipped radio through its own label. A drag between matching handles in
+  a sortable list crosses the target midpoint in the direction of travel.
+- A headless browser no longer leaves a site's service worker held when the browser starts it again: a
+  navigation that goes through the worker (a loaded Google Maps opened at another of its addresses) was
+  refused with "did not start answering" in 0.2.0. A service or shared worker has one session, the
+  browser's, and is let go again each time it starts.
+- Looking for a CAPTCHA's checkbox no longer waits out a browser call's whole patience on a page whose
+  document the browser will not hand over: a navigation, `back` or click that lands on some Google results
+  pages took 20 s and more, and takes 2 to 5 s.
+- `retry-clean` on a blank tab reopens the address that went unanswered: the one a navigation there got no
+  answer from, or the page shown by the tab it took over from when that one was closed for not answering.
+  It was refused with "browser navigation accepts only http and https, not about".
+- `type` and `choose` put the text into the field that took the focus when the named combobox, searchbox or
+  textbox was clicked: the field of a dialog it opens (Google Flights' "Where from?"), the input it reveals
+  or wraps (Google Maps). `choose` picks from that field's list once it answers what was typed, not from the
+  list the dialog opened with. They were refused with "the keys did not reach it" or "not an input";
+  anything else that takes no text is refused as before, without a click.
+- `choose` recognizes a committed label when the field changes and the list closes, even if the
+  suggestion included a longer description.
+- A name the page writes with non-breaking or narrow spaces ("36 mo." with U+00A0 in it) is found when typed
+  with ordinary ones: by `click`, `type` and the other actions that take a name, by `select` for an option
+  and by `scroll TEXT`.
+- A stylesheet or script set inside a control without a role is no longer read as its name: `click "All"` on a
+  Google consent page listed CSS source among the things the name matched.
+- `click` aims once more at a target the page moved while the pointer was on its way (a Google Maps list
+  loading rows above it), and says "the target moved before the click landed" only when it is gone from
+  under the pointer the second time too.
+- An action by ref no longer fails with "document changed during capture" because a frame of the page
+  attached or loaded while it was aiming (a game in a frame, right after `navigate`): it aims once more when
+  the ref's own document still stands, and never after the press.
+- A click on an empty row link can use an exposed point on the link itself. Overlying text
+  is accepted only when the row handles the click and neither branch intercepts it.
+- A button inside a closed shadow root whose host has no box (a newsletter pop-up) is no longer refused as
+  covered by a node "0x0". A layer inside the shadow root is a cover as before, and so is an empty node
+  whose pseudo-element paints over a control (a backdrop, the thumb over Booking's price slider).
+- `scroll down 500` scrolls 500 px, as `scroll down amount=500` does: a number after the direction was
+  dropped and the page scrolled the default 700 px. A number alone is still text to scroll to.
+- An `eval` line in a `batch` hands the page its expression as written: `eval document.querySelector('h1').id`
+  lost its quotes to the line's splitting and failed in the page. Expressions starting with a quote, `-`
+  and the `--raw` and `--brief` flags read as before.
+- An action's reply prints a control whose state changed, marked `[changed]`: a checkbox ticked, a button
+  enabled, a tab selected or a menu expanded changed no value, so the reply counted them unchanged and a
+  `snapshot` was needed to see them.
+
+Getting browser-cmd, and giving it to an agent.
+
+- `npm install -g @elmyx-labs/browser-cmd` (and `npx`) installs the release binary for the platform;
+  `cargo install --locked browser-cmd` builds it from crates.io.
+- The skill is `skills/browser-cmd/SKILL.md` at the repository root, where `npx skills add
+  elmyx-labs/browser-cmd` and every host's plugin format look for it. The repository is a plugin for Claude
+  Code, Codex, Hermes and Goose, an extension for Gemini CLI and a package for Pi.
+- The installers also give the skill to Gemini CLI, opencode, Goose and Hermes when they are installed.
+
+What a person signed in to.
+
+- `state save FILE` writes the browser's cookies and the localStorage of the session's open tabs to a file
+  in the workspace, in Playwright's storageState format (owner-only on Unix, inherited directory permissions on Windows).
+  `state load FILE` puts them back, so a sign-in made once in a window or in your own Chrome is there headless, on another
+  machine or profile. `site=HOST` holds either to named hosts, and from your own Chrome only named hosts, or
+  those in `BROWSER_CMD_SITES`, are ever written.
+- `BROWSER_CMD_ISOLATED=1` gives each session its own browser context and cookies.
+- Remote connections accept HTTPS and WSS endpoints with optional request headers.
+  See [Remote browsers](docs/remote-browser.md).
+
+Where the agent may go, and what it may run.
+
+- `BROWSER_CMD_SITES_ONLY` keeps the agent's tabs on the sites named in `BROWSER_CMD_SITES`: an address
+  outside them is refused, and a link, form, script, redirect or new window that leaves is stopped before
+  the request is sent and said in the reply. `BROWSER_CMD_DENY` names commands the daemon refuses.
+- A page that writes `<browser-state>` or `</browser>` in any case or spacing no longer reads as a block of
+  ours.
+- In your own Chrome you get five minutes to click Allow and are asked once: the command says at once that
+  it is waiting, and a later one joins the wait.
+
+For a program that wraps the CLI.
+
+- `--json`, before the command, or `BROWSER_CMD_JSON=1`, prints one JSON object in place of the
+  text: `ok`, the command, the text as `output`, the active tab with its URL and title, every ref of the
+  page state as `elements`, the `files` the command saved, and on failure an `error` with a stable `code`
+  (`element-not-found`, `site-not-allowed`, `busy`, `daemon-unreachable`, `unacknowledged`, …). `batch`
+  answers with one object holding one for each line. Without the flag every command prints what it printed.
+
 ## 0.2.0
 
 What surrounds the commands: telling builds apart, releasing, and finding out what went wrong.

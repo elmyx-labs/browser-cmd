@@ -107,6 +107,44 @@ async fn real_chrome_action_on_the_same_document_prints_only_what_changed() {
     .await;
 }
 
+/// A tick and the button it lets through are on their lines, not in their values.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_action_prints_the_lines_whose_state_it_changed() {
+    let address = serve(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <h1>Check</h1><button>Help</button><button>Privacy</button><button>Terms</button><button>Contact</button>
+        <input type=checkbox aria-label="I am human" onchange="go.disabled = !this.checked">
+        <button id=go disabled>Continue shopping</button>"#
+            .to_owned(),
+    );
+    on_page(address, async |session, opened| {
+        assert!(opened.output.contains("- button \"Continue shopping\" @e"), "{}", opened.output);
+        assert!(opened.output.contains("[disabled=true]"), "{}", opened.output);
+        let clicked = session.execute("click", json!({ "ref": "I am human" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let line = |name: &str| clicked.output.lines().find(|line| line.contains(name)).unwrap_or_default();
+        assert!(
+            line("I am human").trim().starts_with("- checkbox \"I am human\" @e")
+                && line("I am human").ends_with(" [changed] [checked=true]"),
+            "the tick is not in the reply: {}",
+            clicked.output
+        );
+        assert!(
+            line("Continue shopping").trim().starts_with("- button \"Continue shopping\" @e")
+                && line("Continue shopping").ends_with(" [changed]"),
+            "the button let through is not in the reply: {}",
+            clicked.output
+        );
+        assert!(
+            clicked.output.contains("4 unchanged controls not repeated — `snapshot` reprints"),
+            "six controls, two of them changed: {}",
+            clicked.output
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
 async fn real_chrome_action_state_omits_urls_but_snapshot_keeps_them() {

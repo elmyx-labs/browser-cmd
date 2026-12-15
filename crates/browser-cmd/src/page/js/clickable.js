@@ -3,7 +3,10 @@ function (text) {
   // enough of them, and enough of each, to pick one — not the whole page.
   const AMBIGUOUS_SHOWN = 8;
   const NAME_CHARS = 60;
-  const want = text.trim().toLowerCase();
+  // A page writes its spaces as it likes — non-breaking, narrow, several — and
+  // whoever types the name writes one ordinary space.
+  const plain = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const want = plain(text);
   const clickable = (el) => {
     const role = el.getAttribute("role");
     if (["button","link","tab","menuitem","menuitemcheckbox","menuitemradio","option","checkbox","radio","switch"].includes(role)) return true;
@@ -27,7 +30,17 @@ function (text) {
     try { const s = getComputedStyle(el); if (s.visibility === "hidden" || s.display === "none") return false; } catch (e) {}
     return true;
   };
-  const label = (el) => (el.getAttribute("aria-label") || el.textContent || el.value || "").trim().toLowerCase();
+  // The words on an element. A stylesheet or a script set inside it is not
+  // among them, though textContent hands its source over with the rest.
+  const UNREAD = "style,script,noscript,template";
+  const words = (el) => {
+    if (!el.querySelector(UNREAD)) return el.textContent;
+    let text = "";
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode()); ) if (!node.parentElement.closest(UNREAD)) text += node.data;
+    return text;
+  };
+  const label = (el) => plain(el.getAttribute("aria-label") || words(el) || el.value || "");
   // Descend open shadow roots, where design systems keep their real buttons:
   // a flat querySelectorAll stops at the custom-element host and never sees
   // the control inside it.
@@ -46,7 +59,7 @@ function (text) {
   if (leaves.length > 1) {
     const names = leaves
       .slice(0, AMBIGUOUS_SHOWN)
-      .map((el) => (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, NAME_CHARS));
+      .map((el) => (el.getAttribute("aria-label") || words(el) || "").trim().slice(0, NAME_CHARS));
     return { node: null, detail: JSON.stringify(names) };
   }
   return { node: leaves[0], detail: null };

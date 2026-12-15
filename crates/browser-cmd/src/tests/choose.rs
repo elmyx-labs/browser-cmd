@@ -329,3 +329,190 @@ async fn real_chrome_picks_with_the_keyboard_when_a_click_does_not_take() {
     })
     .await;
 }
+
+/// A combobox that opens a dialog with a field of its own to type in, as a
+/// flight search does for its origin: the text goes to that field, and the
+/// suggestion is picked from the list that answers it — not from the list the
+/// dialog opened with, which stays for a while after the typing — and the page
+/// records the choice.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_chooses_in_the_dialog_a_combobox_opens_to_type_in() {
+    let opener = [
+        "<input id=from role=combobox aria-label='Where from?' value=Budapest>",
+        "<button id=from role=combobox aria-haspopup=dialog aria-label='Where from?' value=Budapest>Budapest</button>",
+    ];
+    for opener in opener {
+        let address = serve(format!(
+            "<!doctype html><title>t</title>{opener}
+             <div id=dlg role=dialog aria-label='Enter your origin' hidden>
+             <input id=q role=combobox aria-label='Where else?' aria-controls=lb><ul id=lb role=listbox></ul></div>
+             <p id=out></p>
+             <script>
+             let timer;
+             const show = (items) => {{
+               lb.innerHTML = '';
+               for (const t of items) {{
+                 const li = document.createElement('li');
+                 li.setAttribute('role', 'option'); li.textContent = t;
+                 li.onclick = () => {{ from.value = t; from.textContent = t; out.textContent = 'origin ' + t; dlg.hidden = true; }};
+                 lb.append(li);
+               }}
+             }};
+             from.onclick = () => {{ dlg.hidden = false; show(['Paris, France', 'Porto, Portugal', 'Budapest, Hungary']); q.focus(); }};
+             q.oninput = () => {{
+               clearTimeout(timer);
+               const typed = q.value.toLowerCase();
+               const all = ['Lima, Peru', 'Lisbon, Portugal', 'Lisburn, Northern Ireland'];
+               timer = setTimeout(() => show(all.filter((t) => t.toLowerCase().startsWith(typed))), 600);
+             }};
+             </script>"
+        ));
+        on_page(address, async |session, _| {
+            let named = json!({ "ref": "Where from?", "text": "Lisbon", "option": "Lisbon, Portugal" });
+            let chose = session.execute("choose", named).await;
+            assert!(chose.ok, "{}", chose.output);
+            let said = "Chose \"Lisbon, Portugal\" in Where from? — typed \"Lisbon\", clicked suggestion 1 of 1; the \
+                        field reads \"Lisbon, Portugal\" and the list closed";
+            assert!(chose.output.starts_with(said), "{}", chose.output);
+            let recorded = value(session, "out.textContent + '|' + from.value").await;
+            assert!(recorded.contains("origin Lisbon, Portugal|Lisbon, Portugal"), "{recorded}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_shorter_committed_label_must_be_more_than_the_unchanged_query() {
+    for (committed, accepted) in [("Auckland, New Zealand", true), ("Auckland", false), ("Auck", false)] {
+        let address = serve(format!(
+            "<!doctype html><title>Origin</title>
+            <input id=q role=combobox aria-label=Origin aria-controls=lb>
+            <ul id=lb role=listbox hidden><li role=option>Auckland, New Zealand City in the North Island</li></ul>
+            <script>
+            q.oninput = () => lb.hidden = false;
+            lb.onclick = () => {{ q.value = '{committed}'; lb.hidden = true; }};
+            </script>"
+        ));
+        on_page(address, async |session, _| {
+            let chose = session.execute("choose", json!({"ref":"Origin","text":"Auckland"})).await;
+            assert_eq!(chose.ok, accepted, "{committed}: {}", chose.output);
+            assert!(
+                chose.output.contains(if accepted { "the field reads" } else { "did not take" }),
+                "{}",
+                chose.output
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn empty_rows_do_not_shift_the_suggestion_that_is_clicked() {
+    let addr = serve(
+        "<!doctype html><meta charset=utf-8><title>Pickup</title>
+        <input role=combobox aria-label=City id=q aria-controls=lb>
+        <ul role=listbox id=lb hidden>
+          <li role=option style='height:24px'>—</li>
+          <li role=option>London Gatwick (LGW) United Kingdom</li>
+        </ul><output id=picked></output>
+        <script>
+        q.oninput = () => lb.hidden=false;
+        lb.onclick = e => {
+            picked.textContent=e.target.textContent;
+            q.value=e.target===lb.lastElementChild ? 'London Gatwick (LGW)' : 'Wrong';
+            lb.hidden=true;
+        };
+        </script>"
+            .into(),
+    );
+    on_page(addr, async |session, _| {
+        let result = session.execute("choose", json!({"ref":"City","text":"London Gatwick"})).await;
+        let picked = value(session, "picked.textContent").await;
+        assert!(picked.contains("LGW") && result.ok, "{picked}: {}", result.output);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_suggestion_relabelled_on_hover_is_not_chosen_or_confirmed_with_enter() {
+    let addr=serve("<!doctype html><title>Pickup</title>
+        <input role=combobox aria-label=City id=q aria-controls=lb>
+        <ul role=listbox id=lb hidden><li role=option id=city>London United Kingdom</li></ul>
+        <output id=out>nothing picked</output>
+        <script>
+        q.oninput=()=>lb.hidden=false;
+        city.onmouseenter=()=>{city.textContent='London Gatwick Airport';q.setAttribute('aria-activedescendant','city')};
+        city.onclick=()=>out.textContent='wrong click';
+        q.onkeydown=e=>{if(e.key==='Enter')out.textContent='wrong Enter'};
+        </script>".into());
+    on_page(addr, async |session, _| {
+        let result = session
+            .execute("choose", json!({"ref":"City","text":"London","option":"London United Kingdom"}))
+            .await;
+        let picked = value(session, "out.textContent").await;
+        assert!(!result.ok && picked.contains("nothing picked"), "{picked}: {}", result.output);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_reused_row_is_no_longer_a_ref_for_its_previous_suggestion() {
+    use crate::page::js::{OPTION, SUGGESTIONS};
+    let addr = serve(
+        "<!doctype html><title>Pickup</title><input id=q aria-label=City role=combobox aria-controls=lb>
+        <ul role=listbox id=lb><li role=option id=city>London United Kingdom</li></ul>"
+            .into(),
+    );
+    on_page(addr, async |session, _| {
+        let field = session.field("City").unwrap();
+        let tab = session.current().await.unwrap();
+        for phase in ["start", "look"] {
+            session
+                .document
+                .world
+                .call_on(&tab, field, SUGGESTIONS, vec![json!(phase), json!(["London"])])
+                .await
+                .unwrap();
+        }
+        let current = session.document.world.node_result(&tab, None, OPTION, vec![json!(0)]).await.unwrap();
+        assert!(current.node.is_some());
+        value(session, "city.textContent='London Gatwick Airport'").await;
+        session.document.state(&tab, false, true).await.unwrap();
+        let changed = session.document.world.node_result(&tab, None, OPTION, vec![json!(0)]).await.unwrap();
+        assert!(changed.node.is_none(), "reused row returned its old ref");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_selection_is_rechecked_after_the_hands_pause() {
+    let addr = serve(
+        "<!doctype html><title>Pickup</title>
+        <input role=combobox aria-label=City id=q aria-controls=lb>
+        <ul role=listbox id=lb hidden><li role=option id=city>London</li></ul>
+        <output id=out>nothing picked</output>
+        <script>
+        q.oninput=()=>lb.hidden=false;
+        city.onmouseenter=()=>setTimeout(()=>city.textContent='Gatwick',60);
+        city.onclick=()=>out.textContent=city.textContent;
+        </script>"
+            .into(),
+    );
+    on_page_with(
+        addr,
+        |settings| settings.pace = 1.0,
+        async |session, _| {
+            let result =
+                session.execute("choose", json!({"ref":"City","text":"Lon","option":"London"})).await;
+            let picked = value(session, "out.textContent").await;
+            assert!(!result.ok && picked.contains("nothing picked"), "{picked}: {}", result.output);
+        },
+    )
+    .await;
+}

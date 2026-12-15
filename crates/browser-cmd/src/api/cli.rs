@@ -3,7 +3,9 @@
 
 use crate::api::client::Daemon;
 use crate::api::command;
+use crate::api::report::Report;
 use crate::api::trace::trace;
+use crate::api::wire::{ALLOW, AWAITS_PERSON};
 use crate::text::fence::{STATE, unfenced};
 use crate::{Error, Result};
 use serde_json::Value;
@@ -25,73 +27,96 @@ fn local_time() -> Option<String> {
     Some(format!("{} ({zone})", String::from_utf8(date.stdout).ok()?.trim()))
 }
 
-pub async fn run(argv: &[String]) -> Result<()> {
+pub async fn run(argv: &[String], report: &mut Report, session: Option<&str>) -> Result<()> {
     crate::env::check()?;
     let (name, rest) = argv.split_first().ok_or_else(|| Error::Config("no command".into()))?;
     match name.as_str() {
-        "batch" => return batch().await,
-        "restart" => return restart().await,
-        "stop" => return stop().await,
-        "doctor" => return crate::api::doctor::run().await,
+        "batch" => return batch(report, session).await,
+        "stop" | "restart" if session.is_some() => {
+            return Err(Error::Config("daemon commands apply to all sessions".into()));
+        }
+        "restart" => return restart(report).await,
+        "stop" => return stop(report).await,
+        "doctor" => return crate::api::doctor::run(report).await,
         "back" | "forward" => {
             let argv: Vec<String> =
                 ["navigate".into(), name.clone()].into_iter().chain(rest.to_vec()).collect();
-            return Box::pin(run(&argv)).await;
+            return Box::pin(run(&argv, report, session)).await;
         }
         _ => {}
     }
     // A passive check of the daemon transport.
     if name == "status" {
         let found = crate::api::doctor::daemon(&crate::api::http::address()).await?;
-        println!("daemon: {found}");
+        report.say(&format!("daemon: {found}"));
         if let Some(clock) = local_time() {
-            println!("Local time: {clock}");
+            report.say(&format!("Local time: {clock}"));
         }
         return Ok(());
     }
     let command = command::find(name).ok_or_else(|| Error::Config(format!("no such command: {name}")))?;
     // Output flags lead or trail the arguments, so text in between stays as typed.
-    let is_flag = |word: &String| matches!(word.as_str(), "--brief" | "--raw");
     let mut rest = rest.to_vec();
     let mut flags = Vec::new();
-    while rest.last().is_some_and(is_flag) {
+    while rest.last().is_some_and(|word| is_flag(word)) {
         flags.extend(rest.pop());
     }
-    while rest.first().is_some_and(is_flag) {
+    while rest.first().is_some_and(|word| is_flag(word)) {
         flags.push(rest.remove(0));
     }
     let brief = flags.iter().any(|word| word == "--brief") || crate::env::flag("BRIEF")?.unwrap_or(false);
     let raw = flags.iter().any(|word| word == "--raw");
     if rest.len() == 1 && matches!(rest[0].as_str(), "--help" | "-h") {
-        println!("{} {}\n\n{}", command.name, command.usage, command.about);
+        report.set("usage", command.usage);
+        report.set("about", command.about);
+        report.say(&format!("{} {}\n\n{}", command.name, command.usage, command.about));
         return Ok(());
     }
-    let arguments = command.arguments(&rest)?;
+    let arguments = command.arguments(&rest).inspect_err(|error| report.fail("bad-arguments", error))?;
     mark_used();
-    let daemon = Daemon::connect(&std::env::current_exe()?).await?;
-    let reply = match daemon.call(command.name, arguments).await {
+    // But for a setting that does not parse, no daemon answering is why it failed.
+    let mut daemon = Daemon::connect(&std::env::current_exe()?).await.inspect_err(|error| {
+        if error.kind() != "config" {
+            report.fail("daemon-unreachable", error);
+        }
+    })?;
+    if let Some(name) = session {
+        daemon.name_session(name);
+    }
+    // Said at once, before the wait, of every command that opens the browser:
+    // the person may not be looking at Chrome.
+    if crate::api::http::mine()
+        && !matches!(command.name, "console" | "close")
+        && daemon.call(AWAITS_PERSON, Value::Null).await.is_ok_and(|asked| asked.ok)
+    {
+        eprintln!("browser-cmd: {ALLOW}");
+    }
+    let mut reply = match daemon.ask(command.name, arguments, report.detailed()).await {
         Ok(reply) => reply,
         Err(error) => {
-            trace(&daemon, argv, &error.to_string(), false).await;
+            report.files(trace(&daemon, argv, &error.to_string(), false).await);
             return Err(error);
         }
     };
     if reply.ok && brief {
-        println!("{}", briefly(command.name, &reply.output));
+        report.say(&briefly(command.name, &reply.output));
     } else if raw && matches!(command.name, "eval" | "text") {
-        println!("{}", unwrapped(command.name, &reply.output));
+        report.say(&unwrapped(command.name, &reply.output));
     } else {
-        println!("{}", reply.output);
+        report.say(&reply.output);
     }
+    report.page(reply.page.take());
     if !reply.ok {
-        eprintln!("browser-cmd: {}", reason(&reply.output));
+        let reason = reason(&reply.output);
+        eprintln!("browser-cmd: {reason}");
+        let kind = reply.error.as_deref().unwrap_or("tool");
         eprintln!(
-            "browser-cmd: command={} status={} kind={}",
+            "browser-cmd: command={} status={} kind={kind}",
             command.name,
             if reply.unacknowledged() { "unknown" } else { "error" },
-            reply.error.as_deref().unwrap_or("tool")
         );
-        trace(&daemon, argv, &reply.output, !reply.unacknowledged()).await;
+        report.fail(reply.code.as_deref().unwrap_or(kind), reason);
+        report.files(trace(&daemon, argv, &reply.output, !reply.unacknowledged()).await);
         return Err(if reply.unacknowledged() {
             Error::Unacknowledged(command.name.into())
         } else {
@@ -101,9 +126,14 @@ pub async fn run(argv: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// A word that says how the answer is printed, not what the command is to do.
+fn is_flag(word: &str) -> bool {
+    matches!(word, "--brief" | "--raw")
+}
+
 /// Stop the daemon — its Chrome closes gracefully — and start one again, so
 /// that changed settings take effect without finding its process.
-async fn restart() -> Result<()> {
+async fn restart(report: &mut Report) -> Result<()> {
     let address = crate::api::http::address();
     let limits = crate::api::http::Limits::from_env()?;
     // Only a browser-cmd daemon is stopped: another program on the port is not asked, nor sent a token.
@@ -114,19 +144,19 @@ async fn restart() -> Result<()> {
         crate::api::client::stop(&address, &limits).await?;
     }
     let daemon = Daemon::connect(&std::env::current_exe()?).await?;
-    println!("daemon: restarted at {}", daemon.address());
+    report.say(&format!("daemon: restarted at {}", daemon.address()));
     Ok(())
 }
 
-async fn stop() -> Result<()> {
+async fn stop(report: &mut Report) -> Result<()> {
     let address = crate::api::http::address();
     let limits = crate::api::http::Limits::from_env()?;
     match crate::api::client::daemon_at(&address, &limits).await? {
         Some(build) if crate::api::http::ours(&build) => {
             crate::api::client::stop(&address, &limits).await?;
-            println!("daemon: stopped at {address}, its Chrome closed");
+            report.say(&format!("daemon: stopped at {address}, its Chrome closed"));
         }
-        _ => println!("daemon: none at {address}"),
+        _ => report.say(&format!("daemon: none at {address}")),
     }
     Ok(())
 }
@@ -135,7 +165,7 @@ async fn stop() -> Result<()> {
 /// says one line, the last says all it would alone, and the first to fail
 /// stops the rest with its whole answer — the page as it stood at the failure —
 /// and a ledger of the lines done and the lines not run.
-async fn batch() -> Result<()> {
+async fn batch(report: &mut Report, session: Option<&str>) -> Result<()> {
     let script = std::io::read_to_string(std::io::stdin())?;
     let lines: Vec<&str> =
         script.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
@@ -144,18 +174,20 @@ async fn batch() -> Result<()> {
     }
     let steps: Vec<Vec<String>> = lines
         .iter()
-        .map(|line| words(line.strip_prefix("browser-cmd ").unwrap_or(line)))
+        .map(|line| step(line.strip_prefix("browser-cmd ").unwrap_or(line)))
         .collect::<Result<_>>()?;
     for (index, mut argv) in steps.into_iter().enumerate() {
         if index + 1 < lines.len() {
             argv.push("--brief".into());
         }
+        let mut step = report.step();
         let ran = match argv.first().is_some_and(|name| name == "batch") {
             true => Err(Error::Config("a batch cannot hold another batch".into())),
-            false => Box::pin(run(&argv)).await,
+            false => Box::pin(run(&argv, &mut step, session)).await,
         };
+        report.result(step.finish(&argv[0], &ran));
         if let Err(error) = ran {
-            println!("\n{}", ledger(&lines, index));
+            report.say(&format!("\n{}", ledger(&lines, index)));
             return Err(error);
         }
     }
@@ -175,6 +207,37 @@ fn ledger(lines: &[&str], failed: usize) -> String {
         ledger.extend(lines[failed + 1..].iter().map(|line| format!("\n{line}")));
     }
     ledger
+}
+
+/// Preserve the shell syntax for an expression starting with a quote, including
+/// expressions split across quoted words. Otherwise JavaScript owns the quotes.
+fn step(line: &str) -> Result<Vec<String>> {
+    let Some(rest) = line.strip_prefix("eval").filter(|rest| rest.starts_with(char::is_whitespace)) else {
+        return words(line);
+    };
+    let mut expression = rest.trim();
+    let mut argv = vec!["eval".to_owned()];
+    while let Some((flag, rest)) =
+        expression.split_once(char::is_whitespace).filter(|(flag, _)| is_flag(flag))
+    {
+        argv.push(flag.to_owned());
+        expression = rest.trim_start();
+    }
+    if expression.starts_with(['\'', '"']) {
+        return words(line);
+    }
+    let mut trailing = Vec::new();
+    while let Some((rest, flag)) =
+        expression.rsplit_once(char::is_whitespace).filter(|(_, flag)| is_flag(flag))
+    {
+        trailing.push(flag.to_owned());
+        expression = rest.trim_end();
+    }
+    if !expression.is_empty() {
+        argv.push(expression.to_owned());
+    }
+    argv.extend(trailing.into_iter().rev());
+    Ok(argv)
 }
 
 /// A line split as a shell would split it: on spaces, except inside quotes.
@@ -306,5 +369,70 @@ mod tests {
         assert_eq!(super::words(r#"text "say \"hi\"" "#).unwrap(), ["text", "say \"hi\""]);
         assert_eq!(super::words("click ''").unwrap(), ["click", ""]);
         assert!(super::words("text \"open").is_err());
+    }
+
+    /// What `eval` is asked to evaluate and the flags beside it, as `run` reads its words.
+    fn asked(argv: Vec<String>) -> (String, Vec<String>) {
+        assert_eq!(argv[0], "eval");
+        let (flags, expression): (Vec<String>, Vec<String>) =
+            argv[1..].iter().cloned().partition(|word| is_flag(word));
+        (expression.join(" "), flags)
+    }
+
+    #[test]
+    fn an_eval_line_that_worked_in_a_batch_reads_as_it_did() {
+        for line in [
+            "eval 'document.title'",
+            "eval 'document.title' --raw",
+            "eval --raw 'document.title'",
+            "eval --raw --brief \"document.title\"",
+            "eval document.title",
+            "eval document.title --raw",
+            "eval window.scrollTo(0,140)",
+            "eval 1 + 1",
+            "eval 'document.title' + '1'",
+            "eval --brief 'document.title' + '1' --raw",
+            "eval -",
+            "eval - --raw",
+            "eval",
+            "eval --raw",
+            r#"eval '{"expression":"document.title"}'"#,
+            r#"eval "document.querySelector('input[aria-label=\"Max.\"]').focus()""#,
+            r#"eval 'document.querySelector("input[aria-label=\"Max.\"]").focus()'"#,
+            r#"eval '({width:innerWidth,height:innerHeight,title:document.querySelector("h1").getBoundingClientRect().toJSON(),holidays:[...document.querySelectorAll("h4")].map(e=>({text:e.innerText,rect:e.getBoundingClientRect().toJSON()}))})'"#,
+            r#"eval "Array.from(document.querySelectorAll('h3')).filter(e=>e.textContent.includes('2014/15')).map(e=>({text:e.textContent,rect:e.getBoundingClientRect().toJSON()}))""#,
+        ] {
+            assert_eq!(asked(step(line).unwrap()), asked(words(line).unwrap()), "{line}");
+        }
+        assert_eq!(step("eval -").unwrap(), ["eval", "-"], "stdin is still asked for by its own word");
+        assert_eq!(step(r#"eval '{"a":1}' --raw"#).unwrap(), ["eval", r#"{"a":1}"#, "--raw"]);
+        assert_eq!(step("evaluate 'x'").unwrap(), ["evaluate", "x"], "only the command eval");
+        assert_eq!(
+            step(r#"type @e1.2 "New York, NY" submit"#).unwrap(),
+            ["type", "@e1.2", "New York, NY", "submit"]
+        );
+        assert!(step("eval 'document.title").is_err());
+        assert!(step("text \"open").is_err());
+    }
+
+    /// Each as a model wrote it in a batch, and the page was handed it with the quotes gone.
+    #[test]
+    fn an_unquoted_eval_line_in_a_batch_reaches_the_page_as_written() {
+        for expression in [
+            "({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,title:document.querySelector('h1').getBoundingClientRect().toJSON(),holidays:Array.from(document.querySelectorAll('h4')).map(e=>({text:e.textContent,rect:e.getBoundingClientRect().toJSON()}))})",
+            r#"({width:innerWidth,height:innerHeight,dateY:Array.from(document.querySelectorAll("h3")).find(e=>e.innerText==="Tuesday, December 8, 2026")?.getBoundingClientRect().top,carolinaY:document.querySelectorAll("section.Scoreboard")[3].getBoundingClientRect().bottom})"#,
+            r#"({viewport:{width:innerWidth,height:innerHeight},elements:Array.from(document.querySelectorAll("h1,h2,table")).filter(e=>e.getBoundingClientRect().height>0).slice(0,3).map(e=>({text:e.innerText.slice(0,70),top:e.getBoundingClientRect().top,height:e.getBoundingClientRect().height}))})"#,
+            r"({count:document.querySelectorAll('[data-testid=property-card]').length,candidates:Array.from(document.querySelectorAll('[data-testid=property-card]')).filter(e=>Number(e.querySelector('[data-testid=review-score]')?.textContent?.match(/Scored ([\d.]+)/)?.[1])>=9).map(e=>({name:e.querySelector('[data-testid=title]')?.textContent,score:e.querySelector('[data-testid=review-score]')?.textContent}))})",
+            r#"({viewport:[innerWidth,innerHeight],heading:document.querySelector("h1").getBoundingClientRect().toJSON(),row:Array.from(document.querySelectorAll("tr")).find(e=>e.textContent.includes("2020–2021")).getBoundingClientRect().toJSON(),retirement:Array.from(document.querySelectorAll("p")).filter(e=>e.textContent.includes("Smith ended his professional")).map(e=>({text:e.textContent,rect:e.getBoundingClientRect().toJSON()}))})"#,
+            "({width:innerWidth,height:innerHeight,title:document.querySelector('h1').getBoundingClientRect().toJSON(),holidays:Array.from(document.querySelectorAll('h4')).map(x=>({text:x.textContent,rect:x.getBoundingClientRect().toJSON()}))})",
+            "window.scrollTo(0,140)",
+            r#"document.querySelectorAll("a").length"#,
+            "[...document.links].map(a => a.href)",
+            r#"('a' + "b")"#,
+        ] {
+            let line = format!("eval {expression}");
+            assert_eq!(step(&line).unwrap(), ["eval", expression], "{line}");
+            assert_eq!(step(&format!("{line} --raw")).unwrap(), ["eval", expression, "--raw"], "{line}");
+        }
     }
 }

@@ -46,3 +46,30 @@ pub(crate) async fn history(tab: &Tab, step: i64) -> Result<bool> {
 pub(crate) async fn reload(tab: &Tab) -> Result<()> {
     tab.call("Page.reload", json!({})).await.map(drop)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chrome::cdp::Cdp;
+    use crate::settings::Dialogs;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crash_in_another_session_neither_stops_nor_repeats_a_pending_navigation() {
+        let (cdp, mut wire) = Cdp::fixture(true, Duration::from_secs(20));
+        let tab = Tab::fixture(cdp.into(), "target".into(), "page".into());
+        let wait = Duration::from_secs(5);
+        let start = tokio::time::Instant::now();
+        let crash = async {
+            assert!(wire.recv().await.unwrap().contains("Page.navigate"));
+            tab.cdp.events().apply(
+                &json!({"sessionId":"other","method":"Inspector.targetCrashed","params":{}}),
+                Dialogs::Accept,
+            );
+            assert!(wire.recv().await.unwrap().contains("Page.stopLoading"));
+            assert_eq!(start.elapsed(), wait);
+        };
+        let (answer, ()) = tokio::join!(navigate(&tab, "https://example.test", wait), crash);
+        assert!(matches!(answer.unwrap(), Landing::NoAnswer));
+        assert!(wire.try_recv().is_err());
+    }
+}

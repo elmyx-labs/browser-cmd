@@ -12,7 +12,7 @@ permissions:
 
 env:
   # The agent skill shipped in each archive as skills/browser-cmd/SKILL.md (installed for Claude Code, Codex and Pi by install.sh).
-  SKILL: plugin/skills/browser-cmd/SKILL.md
+  SKILL: skills/browser-cmd/SKILL.md
 
 jobs:
   # A version is released once: a tag pushed again is not built over the release it already has.
@@ -55,22 +55,35 @@ jobs:
         run: |
           for target in ${TARGETS//,/ }; do
             cargo build --release --locked --target "$target"
-            # A binary that does not start is not published.
-            "target/$target/release/browser-cmd" --version
+            binary=target/$target/release/browser-cmd
+            if [ "$RUNNER_OS" = Windows ]; then binary=$binary.exe; fi
+            build=$("$binary" --version)
+            test "${build%%+*}" = "browser-cmd ${GITHUB_REF_NAME#v}"
+            "$binary" text --help > /dev/null
             name=browser-cmd-$target
             mkdir -p "$name/skills/browser-cmd"
             cp LICENSE README.md "$name/"
             cp "$SKILL" "$name/skills/browser-cmd/SKILL.md"
+            cp "$binary" "$name/"
             if [ "$RUNNER_OS" = Windows ]; then
-              cp "target/$target/release/browser-cmd.exe" "$name/"
               7z a "$name.zip" "$name"
             else
-              cp "target/$target/release/browser-cmd" "$name/"
               tar -czf "$name.tar.gz" "$name"
             fi
           done
         env:
           TARGETS: ${{ matrix.targets }}
+      - name: The Windows archive expands as the installer expects
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "browser-cmd-x86_64-pc-windows-msvc"
+          Expand-Archive "$name.zip" -DestinationPath unpacked
+          $build = & ".\unpacked\$name\browser-cmd.exe" --version
+          if ($LASTEXITCODE -ne 0 -or !$build) { throw "packaged browser-cmd.exe failed" }
+          if ((Get-FileHash "unpacked/$name/$env:SKILL").Hash -ne (Get-FileHash $env:SKILL).Hash) {
+            throw "packaged skill differs"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}
@@ -82,6 +95,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -89,6 +106,8 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum browser-cmd-* > SHA256SUMS
+      - name: Install from the release archives and npm tarballs offline
+        run: ./bench/check-packaging.sh dist
       # Signed by GitHub, so `gh attestation verify ARCHIVE --repo elmyx-labs/browser-cmd` says the
       # archive was built here from this tag, which a checksum beside it cannot.
       - uses: actions/attest-build-provenance@v2
@@ -98,3 +117,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+
+  # The same binaries for `npm install -g @elmyx-labs/browser-cmd` and `npx`: one package per platform
+  # holding the binary, and the launcher package that depends on them and carries the skill.
+  npm:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ./npm/platform-packages.sh dist packages
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for package in packages/*/; do npm publish --provenance "$package"; done
+          npm publish --provenance
+
+  crates:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - run: cargo publish --locked -p browser-cmd
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

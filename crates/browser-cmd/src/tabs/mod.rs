@@ -11,6 +11,7 @@ pub(crate) mod ledger;
 pub(crate) mod recover;
 pub(crate) mod registry;
 pub(crate) mod status;
+pub(crate) mod storage_state;
 pub(crate) mod store;
 
 use std::collections::HashSet;
@@ -258,6 +259,25 @@ pub(crate) async fn fall_back(holder: &mut impl Holder) -> Result<Option<(Tab, S
     Ok(Some((tab, page.and_then(|page| page["url"].as_str()).unwrap_or_default().to_owned())))
 }
 
+/// How often a window just opened is looked at again while what it was opened for is not known.
+const OPENING: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Whether a window just opened was closed for being opened at an address
+/// outside the sites allowed (`chrome/boundary.rs`), known a moment after it
+/// opens: such a window is not followed into.
+async fn closed_outside(host: &Host, target: &str) -> Result<bool> {
+    let shared = host.shared().await?;
+    let opening = || shared.cdp.events().boundary.opening(target);
+    if !opening() {
+        return Ok(false);
+    }
+    let deadline = tokio::time::Instant::now() + host.settings().waits.quiet;
+    while opening() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(OPENING).await;
+    }
+    Ok(!shared.cdp.target_exists(target).await?)
+}
+
 /// After an action: follow a tab it opened, or, when it closed this tab, go
 /// back to the one this session was on before.
 pub(crate) async fn follow(holder: &mut impl Holder, tab: &Tab) -> Result<(Tab, Vec<String>)> {
@@ -270,6 +290,7 @@ pub(crate) async fn follow(holder: &mut impl Holder, tab: &Tab) -> Result<(Tab, 
     if let Some(newest) = open
         .iter()
         .find(|page| !before.contains(target_id(page)) && page["openerId"].as_str() == Some(&tab.target))
+        && !closed_outside(&holder.host(), target_id(newest)).await?
     {
         let url = crate::web::shown(newest["url"].as_str().unwrap_or_default());
         let tab = attach(holder, target_id(newest)).await?;

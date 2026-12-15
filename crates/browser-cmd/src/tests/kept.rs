@@ -67,7 +67,7 @@ async fn kept_tabs_come_back_after_their_page_or_the_browser_goes_and_after_a_da
     tokio::task::LocalSet::new()
         .run_until(async {
             let host = Host::new(settings.clone());
-            let mut session = host.named_session("cli-kept");
+            let mut session = host.named_session("cli-kept", false);
             let url = format!("http://{address}/a");
             assert!(session.execute("navigate", json!({ "url": url })).await.ok);
             assert!(session.execute("tab", json!({ "action": "keep" })).await.ok);
@@ -113,13 +113,14 @@ async fn kept_tabs_come_back_after_their_page_or_the_browser_goes_and_after_a_da
             host.shutdown().await;
             drop(session);
 
-            let saved = std::fs::read_to_string(crate::tabs::store::path(&settings, "cli-kept")).unwrap();
+            let saved =
+                std::fs::read_to_string(crate::tabs::store::path(&settings, "cli-kept", false)).unwrap();
             assert!(
                 saved.starts_with("{\"version\":1,") && saved.contains(&format!("\"kept\":\"{url}\"")),
                 "{saved}"
             );
             let again = Host::new(settings);
-            let mut session = again.named_session("cli-kept");
+            let mut session = again.named_session("cli-kept", false);
             let listed = session.execute("tab", json!({ "action": "list" })).await.output;
             assert!(
                 listed.contains("Kept tab t1 did not outlast an earlier run; `tab restore` reopens it."),
@@ -159,7 +160,7 @@ async fn a_daemon_restarted_on_a_live_browser_takes_back_handles_the_active_tab_
     tokio::task::LocalSet::new()
         .run_until(async {
             let first = Host::new(settings.clone());
-            let mut session = first.named_session("cli-live");
+            let mut session = first.named_session("cli-live", false);
             assert!(session.execute("navigate", json!({ "url": format!("http://{address}/a") })).await.ok);
             assert!(session.execute("tab", json!({ "action": "keep" })).await.ok);
             let b = json!({ "action": "new", "url": format!("http://{address}/b") });
@@ -185,7 +186,7 @@ async fn a_daemon_restarted_on_a_live_browser_takes_back_handles_the_active_tab_
             first.owned.borrow_mut().take();
 
             let again = Host::new(settings);
-            let mut session = again.named_session("cli-live");
+            let mut session = again.named_session("cli-live", false);
             let listed = session.execute("tab", json!({ "action": "list" })).await.output;
             assert!(
                 listed.contains(&format!(" t1 kept ok http://{address}/a"))

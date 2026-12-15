@@ -2,13 +2,14 @@
 //! browser — the build, the Chrome it would launch, whether that Chrome gets
 //! a window, and the daemon.
 
+use crate::api::report::Report;
 use crate::api::{app, client, http};
 use crate::chrome::discover::chrome_to_launch;
 use crate::{Error, Result};
 
 fn chrome(settings: &crate::Settings) -> Result<String> {
     if let Some(endpoint) = &settings.attach {
-        return Ok(format!("attaches to the one at {endpoint}"));
+        return Ok(format!("attaches to the one at {}", crate::settings::remote::shown(endpoint)));
     }
     if settings.mine {
         return Ok("yours, through its Remote Debugging switch".into());
@@ -39,21 +40,21 @@ pub(crate) async fn daemon(address: &str) -> Result<String> {
 
 /// Every line is printed, a failed one as what to do about it; the command
 /// fails if any did.
-pub(crate) async fn run() -> Result<()> {
+pub(crate) async fn run(report: &mut Report) -> Result<()> {
     let address = http::address();
     let executable = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default();
-    println!("build:   {} at {executable}", http::BUILD);
+    report.say(&format!("build:   {} at {executable}", http::BUILD));
     let checks = [
         ("chrome", app::settings().and_then(|settings| chrome(&settings))),
         ("daemon", daemon(&address).await),
     ];
     for (name, found) in &checks {
         match found {
-            Ok(found) => println!("{:<8} {found}", format!("{name}:")),
-            Err(error) => println!("{:<8} PROBLEM: {error}", format!("{name}:")),
+            Ok(found) => report.say(&format!("{:<8} {found}", format!("{name}:"))),
+            Err(error) => report.say(&format!("{:<8} PROBLEM: {error}", format!("{name}:"))),
         }
     }
-    println!("log:     {}", app::log().display());
+    report.say(&format!("log:     {}", app::log().display()));
     match checks.iter().filter(|(_, found)| found.is_err()).count() {
         0 => Ok(()),
         problems => Err(Error::Tool(format!("doctor found {problems} problem(s), named above"))),

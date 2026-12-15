@@ -130,6 +130,17 @@ async fn wheel_at(session: &mut Session, tab: &Tab, target: &Target) -> Result<(
 pub(crate) async fn scroll_to_text(session: &mut Session, tab: &Tab, text: &str) -> Result<String> {
     let found = session.document.world.call(tab, SCROLL_TO_TEXT, vec![json!(text)]).await?;
     if found != true {
+        // A quoted name can also be the literal text to find. Only offer a
+        // wheel command after that search fails, never reinterpret the text.
+        if let Some((prefix, pixels)) = text.rsplit_once(' ')
+            && let Ok(amount) = pixels.parse::<u32>()
+            && let Some((name, direction @ ("up" | "down" | "left" | "right"))) = prefix.rsplit_once(' ')
+            && let Some(handle) = session.document.refs.only_named(name)
+        {
+            return Err(Error::Tool(format!(
+                "no text like {text:?} is on the page now. To scroll over {name:?}, use scroll @{handle} {direction} {amount}"
+            )));
+        }
         return Err(Error::Tool(format!(
             "no text like {text:?} is on the page now; it may be further down a list that loads as \
              you go (scroll to:\"bottom\" first) or not present"

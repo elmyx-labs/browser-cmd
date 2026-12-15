@@ -27,6 +27,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Tests that need Chrome are #[ignore]d and do not run here.
       - run: cargo test --workspace --locked
+      - name: Verify the source package before publishing
+        if: runner.os == 'Linux'
+        run: cargo package --locked -p browser-cmd
 
   chrome:
     strategy:
@@ -57,7 +60,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: The plugin version is the crate version
-        run: test "$(jq -r .version plugin/.claude-plugin/plugin.json)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-      - name: The installer is valid POSIX sh
-        run: sh -n install.sh
+      - name: Every manifest carries the crate version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          for manifest in .claude-plugin/plugin.json plugin.json gemini-extension.json package.json; do
+            test "$(jq -r .version "$manifest")" = "$version" || { echo "$manifest is not $version"; exit 1; }
+          done
+          jq -e --arg v "$version" '.optionalDependencies | all(. == $v)' package.json
+      - name: The npm launcher and the platform packages script are valid
+        run: node --check npm/browser-cmd.js && sh -n npm/platform-packages.sh
+      - name: The installer and packaging check are valid POSIX sh
+        run: sh -n install.sh && sh -n bench/check-packaging.sh
+      - name: PowerShell can parse the Windows installer
+        shell: pwsh
+        run: '[void][scriptblock]::Create((Get-Content -Raw install.ps1))'

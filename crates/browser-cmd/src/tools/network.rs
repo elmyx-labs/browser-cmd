@@ -80,9 +80,9 @@ pub(crate) async fn network(session: &mut Session, args: Value) -> Result<String
         let shown = crate::text::head(&whole, each);
         out.push_str(shown);
         if shown.len() < whole.len() {
-            let saved = crate::workspace::spill(session.settings(), "network", "txt", 1, whole.as_bytes());
+            let saved = session.output.spill(session.settings(), "network", "txt", whole.as_bytes());
             out.push_str(&match saved {
-                Ok((path, _)) => format!(
+                Ok(path) => format!(
                     "\n[{} of {} bytes; the whole body is saved to {}]",
                     shown.len(),
                     whole.len(),

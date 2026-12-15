@@ -137,6 +137,31 @@ async fn real_chrome_clicks_a_role_less_control_by_text() {
     .await;
 }
 
+/// A stylesheet set inside a control is not among its words: it neither makes
+/// the control a match for a name nor shows in the list of those that match.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_names_a_role_less_control_by_its_words_and_not_its_stylesheet() {
+    let address = serve(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <div style="cursor:pointer" onclick="out.textContent='declined'"><style>.agree{display:block}</style>Decline cookies</div>
+        <div style="cursor:pointer" onclick="out.textContent='agreed'">I agree</div>
+        <div style="cursor:pointer" onclick="out.textContent='settings'">Cookie settings</div>
+        <p id="out">unanswered</p>"#
+            .to_owned(),
+    );
+    on_page(address, async |session, _| {
+        let several = session.execute("click", json!({ "ref": "cookie" })).await;
+        let listed = r#""cookie" matches several clickable things: ["Decline cookies","Cookie settings"]"#;
+        assert!(!several.ok && several.output.contains(listed), "{}", several.output);
+        let clicked = session.execute("click", json!({ "ref": "Agree" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("agreed"), "{}", read.output);
+    })
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
 async fn real_chrome_right_clicks_for_a_context_menu() {
@@ -338,6 +363,56 @@ async fn real_chrome_clicks_a_radio_under_its_own_label_tile() {
     .await;
 }
 
+/// A visually hidden radio and the swatch in its label are in different
+/// places. The parent behind the tiny input is not the radio.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_the_exposed_label_of_a_clipped_radio() {
+    let address = serve(
+        r#"<!doctype html><title>t</title>
+        <div style="position:relative;padding:16px" onclick="if(event.target===this) document.title='miss'">
+        <input id=silver type=radio name=color aria-label=Silver
+            style="position:absolute;left:2px;top:2px;width:1px;height:1px;clip-path:inset(50%)">
+        <label for=silver style="display:inline-block"><img width=32 height=32 alt="" title=Silver></label>
+        </div><input id=black type=radio name=color><label for=black>Black</label>"#
+            .into(),
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Silver" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session
+            .execute(
+                "eval",
+                json!({ "expression": "silver.checked && !black.checked && document.title === 't'" }),
+            )
+            .await;
+        assert!(read.output.contains("true"), "{}", read.output);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_a_clipped_radio_with_another_control_over_its_label() {
+    let address = serve(
+        r#"<!doctype html><title>t</title>
+        <div style="position:relative;padding:16px">
+        <input id=silver type=radio name=color aria-label=Silver
+            style="position:absolute;left:2px;top:2px;width:1px;height:1px;clip-path:inset(50%)">
+        <label for=silver style="display:block;width:60px;height:30px"><button style="width:100%;height:100%" onclick="document.title='wrong'">Help</button></label>
+        </div>"#.into(),
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Silver" })).await;
+        assert!(!clicked.ok && clicked.output.contains("element is covered by"), "{}", clicked.output);
+        let read = session
+            .execute("eval", json!({ "expression": "!silver.checked && document.title === 't'" }))
+            .await;
+        assert!(read.output.contains("true"), "{}", read.output);
+    })
+    .await;
+}
+
 /// A panel with a control of its own laid over a field is not the field's,
 /// even when it shares the field's wrapper: still refused as a cover.
 #[tokio::test]
@@ -409,4 +484,270 @@ async fn real_chrome_typing_whose_keys_miss_the_field_says_so() {
         assert!(!typed.ok && typed.output.contains("did not reach it"), "{}", typed.output);
     })
     .await;
+}
+
+/// A list that loads rows above the target while the pointer travels to it,
+/// as a Maps result list does: the click aims once more and lands.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_aims_again_at_a_target_that_moved_under_the_pointer() {
+    let address = serve(moving(true));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "See more" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("opened"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A target that moves every time the pointer does is not chased: the second
+/// miss is refused, and nothing is clicked.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_a_target_that_keeps_moving_under_the_pointer() {
+    let address = serve(moving(false));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "See more" })).await;
+        let told = "the target moved before the click landed — \"Capital Parking\" is under the cursor now";
+        assert!(!clicked.ok && clicked.output.contains(told), "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("closed"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A page whose button is pushed down by a row put above it when the pointer
+/// comes over it: the first time only, or every time.
+fn moving(once: bool) -> String {
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>t</title><style>body{{margin:0}} #rows div{{height:40px}}</style>
+        <div id="rows"></div><button onclick="out.textContent='opened'">See more</button><p id="out">closed</p>
+        <script>
+        document.querySelector('button').addEventListener('mouseover',
+            () => rows.insertAdjacentHTML('beforeend', '<div>Capital Parking</div>'), {{ once: {once} }});
+        </script>"#
+    )
+}
+
+/// A result row as Google Flights builds it: the link is an empty box under
+/// the row's text, with a button of its own beside it. The words over the box
+/// are its face, so clicking the link picks the row.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_an_empty_link_through_the_row_text_laid_over_it() {
+    let address = serve(rows(&[""]));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Select flight 0" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("picked 0"), "{}", read.output);
+    })
+    .await;
+}
+
+/// The middle of a row is another element's. A narrow, exposed strip
+/// still belongs to the link and a real pointer there reaches it alone.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_the_exposed_part_of_a_link_instead_of_its_cover() {
+    let address = serve(
+        r#"<!doctype html><title>t</title>
+        <div style="position:relative;width:700px;height:74px">
+        <div role=link tabindex=0 aria-label="Select flight" style="position:absolute;inset:0"
+             onclick="document.title=event.isTrusted?'selected':'untrusted'"></div>
+        <span id=over style="position:absolute;inset:0 0 0 12px">3 stops</span>
+        <button style="position:absolute;right:0" onclick="document.title='details'">Details</button></div>
+        <script>over.addEventListener('click', () => document.title='wrong');</script>"#
+            .into(),
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Select flight" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "document.title" })).await;
+        assert!(read.output.contains("selected"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A listener registered by script does not appear in the markup. Either
+/// the text or a wrapper between it and the row may intercept a click.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_an_empty_link_under_text_with_its_own_listener() {
+    for markup in ["Price insights", "<span style='display:block;height:100%'>Price insights</span>"] {
+        let address = serve(rows(&[&format!(
+            r#"<div id="cover" style="position:absolute;inset:0;background:white">{markup}</div>
+            <script>cover.addEventListener('click', e => {{
+                e.stopPropagation(); out.textContent = 'wrong action';
+            }});</script>"#
+        )]));
+        on_page(address, async |session, _| {
+            let clicked = session.execute("click", json!({ "ref": "Select flight 0" })).await;
+            let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+            assert!(read.output.contains("nothing picked"), "{}", read.output);
+            assert!(!clicked.ok && clicked.output.contains("element is covered by"), "{}", clicked.output);
+        })
+        .await;
+    }
+}
+
+/// The row must handle the click on behalf of the link. Geometry alone
+/// cannot make sibling text forward an event to a link.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_refuses_an_empty_link_when_the_row_does_not_share_its_click() {
+    let address = serve(rows(&[
+        "<script>document.currentScript.parentElement.onclick = null;</script>",
+        r#"<script>document.currentScript.parentElement.querySelector('[role=link]').addEventListener('click', e => e.stopPropagation());</script>"#,
+    ]));
+    on_page(address, async |session, _| {
+        for row in 0..2 {
+            let clicked = session.execute("click", json!({ "ref": format!("Select flight {row}") })).await;
+            assert!(!clicked.ok && clicked.output.contains("element is covered by"), "{}", clicked.output);
+        }
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("nothing picked"), "{}", read.output);
+    })
+    .await;
+}
+
+/// What lies over such a row and is not its text is still a cover: a tooltip,
+/// words with a handler, another control, a dialog, a layer pinned to the
+/// window inside the row, and a banner over the page.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_still_refuses_an_empty_link_under_what_is_not_its_row_text() {
+    let over = "position:absolute;left:0;top:0;width:100%;height:100%;background:#fff";
+    let address = serve(rows(&[
+        &format!(r#"<div role="tooltip" style="{over}">Layover tooltip</div>"#),
+        &format!(r#"<span onclick="event.stopPropagation()" style="{over}">Price insights</span>"#),
+        &format!(r#"<button style="{over}">Track prices</button>"#),
+        &format!(r#"<div role="dialog" style="{over}">Sign in to book</div>"#),
+        r#"<div style="position:fixed;left:0;top:296px;width:700px;height:74px;background:#fff">Pinned notice</div>"#,
+        r#"</li></ul><div style="position:absolute;left:0;top:370px;width:700px;height:74px;background:#fff">We use cookies</div><ul><li>"#,
+    ]));
+    on_page(address, async |session, _| {
+        let covers = [
+            "Layover tooltip",
+            "Price insights",
+            "Track prices",
+            "Sign in to book",
+            "Pinned notice",
+            "We use cookies",
+        ];
+        for (row, cover) in covers.iter().enumerate() {
+            let clicked = session.execute("click", json!({ "ref": format!("Select flight {row}") })).await;
+            let told = format!("{cover}\"; clear it first — click it, press Escape or scroll");
+            assert!(
+                !clicked.ok
+                    && clicked.output.contains("element is covered by")
+                    && clicked.output.contains(&told),
+                "{cover}: {}",
+                clicked.output
+            );
+        }
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("nothing picked"), "{}", read.output);
+    })
+    .await;
+}
+
+/// Rows 74 px high, each an empty link under its text and beside a button,
+/// with `extra` markup set last in its row.
+fn rows(extras: &[&str]) -> String {
+    let rows: String = extras
+        .iter()
+        .enumerate()
+        .map(|(row, extra)| {
+            format!(
+                r#"<li onclick="out.textContent='picked {row}'">
+                <div role="link" tabindex="0" aria-label="Select flight {row}"></div>
+                <span>KUL 18 hr 55 min</span><span>-17% emissions</span>
+                <button aria-label="Flight details {row}" onclick="event.stopPropagation()">v</button>{extra}</li>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <style>body,ul{{margin:0;padding:0}} li{{position:relative;display:flex;width:700px;height:74px;list-style:none}}
+        [role=link]{{position:absolute;inset:0}} span{{position:relative;flex:1}} button{{position:relative;width:20px}}</style>
+        <ul>{rows}</ul><p id="out">nothing picked</p>"#
+    )
+}
+
+/// The host of a closed shadow root drawn as `display: contents` around a
+/// button is what the document finds under the point, and has no box: the
+/// button's own root says the point is over the button.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_a_button_in_a_closed_shadow_root_whose_host_has_no_box() {
+    let address = serve(boxless("", ""));
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Not now, thanks" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("dismissed"), "{}", read.output);
+    })
+    .await;
+}
+
+/// A cover is still one when a closed shadow root or a node with no box is
+/// in the way of seeing it: a layer inside the shadow root, a layer of the
+/// document over it, a bare node whose pseudo-element is a backdrop, and a
+/// bare node whose pseudo-element paints a slider's thumb over the slider —
+/// a click there would set the slider wherever it fell.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_still_refuses_a_control_under_a_cover_painted_by_a_node_with_no_box() {
+    let layer = "position:fixed;left:0;top:0;width:400px;height:100px";
+    let backdrop = r#"<style>#veil{position:fixed;left:0;top:0;width:0;height:0}
+        #veil::after{content:'';position:fixed;left:0;top:0;width:400px;height:300px}</style><div id="veil"></div>"#;
+    let bare = "is covered by a div with no words on it, 0x0 with its middle at 0,";
+    let button = "Not now, thanks";
+    for (inside, outside, name, told) in [
+        (
+            format!(r#"<div style="{layer}">Subscribe first</div>"#),
+            String::new(),
+            button,
+            r#"is covered by "Subscribe first";"#,
+        ),
+        (
+            String::new(),
+            format!(r#"<div style="{layer}">We use cookies</div>"#),
+            button,
+            r#"is covered by "We use cookies";"#,
+        ),
+        (String::new(), backdrop.to_owned(), button, bare),
+        (String::new(), String::new(), "Max.", bare),
+    ] {
+        on_page(serve(boxless(&inside, &outside)), async |session, _| {
+            let clicked = session.execute("click", json!({ "ref": name })).await;
+            assert!(!clicked.ok && clicked.output.contains(told), "{name}, {told}: {}", clicked.output);
+            let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+            assert!(!read.output.contains("slid") && !read.output.contains("dismissed"), "{}", read.output);
+        })
+        .await;
+    }
+}
+
+/// A button in a closed shadow root whose host has no box, and two sliders
+/// laid over each other with the thumb painted by the pseudo-element of an
+/// empty node; `inside` goes into the shadow root and `outside` into the page.
+fn boxless(inside: &str, outside: &str) -> String {
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>t</title>
+        <style>body{{margin:0}} x-pop{{display:contents}} #price{{position:relative;width:300px;height:20px;margin-top:40px}}
+        #price input{{position:absolute;left:0;top:0;width:300px;height:20px;margin:0}}
+        #thumb{{position:absolute;left:0;top:0}} #thumb::after{{content:'';position:absolute;left:0;top:0;width:300px;height:20px}}</style>
+        <x-pop></x-pop>
+        <div id="price"><input type="range" aria-label="Min."><input type="range" aria-label="Max."><div id="thumb"></div></div>
+        <p id="out"></p>{outside}
+        <script>
+        const root = document.querySelector('x-pop').attachShadow({{ mode: 'closed' }});
+        root.innerHTML = `<button>Not now, thanks</button>{inside}`;
+        root.querySelector('button').onclick = () => out.textContent += 'dismissed ';
+        document.querySelector('#price').onclick = () => out.textContent += 'slid';
+        </script>"#
+    )
 }

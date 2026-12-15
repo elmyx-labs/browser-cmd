@@ -14,6 +14,8 @@ use crate::{Error, Result};
 pub(crate) struct Daemon {
     address: String,
     session: String,
+    /// `BROWSER_CMD_ISOLATED`: the session's tabs share no cookies with the profile or another session.
+    isolated: bool,
     limits: Limits,
     token: Option<String>,
 }
@@ -53,6 +55,18 @@ pub(crate) async fn daemon_at(address: &str, limits: &Limits) -> Result<Option<S
     tokio::time::timeout(limits.io, probe).await.unwrap_or(Ok(None))
 }
 
+/// On Windows a child is handed every handle of ours that can be inherited,
+/// and the pipes our caller reads us through are such: the daemon would hold
+/// them, and the caller would wait for the daemon to end, not for us. Each is
+/// swapped for a copy no child inherits, and the one we were given is closed.
+#[cfg(windows)]
+fn keep_stdio_from_children() {
+    use filedescriptor::{FileDescriptor, StdioDescriptor};
+    let _ = FileDescriptor::redirect_stdio(&std::io::stdin(), StdioDescriptor::Stdin);
+    let _ = FileDescriptor::redirect_stdio(&std::io::stdout(), StdioDescriptor::Stdout);
+    let _ = FileDescriptor::redirect_stdio(&std::io::stderr(), StdioDescriptor::Stderr);
+}
+
 /// The daemon's log, opened for it to write to: what the last daemon said is
 /// kept until the file is large, and nowhere at all if it cannot be opened.
 fn log() -> std::process::Stdio {
@@ -88,8 +102,8 @@ pub(crate) async fn stop(address: &str, limits: &Limits) -> Result<()> {
 /// project drives its own tab on the shared daemon from any of its
 /// directories. `BROWSER_CMD_SESSION` names one instead, for two callers in
 /// one workspace that must not share a tab.
-fn session_id() -> String {
-    let id = match crate::env::var("SESSION") {
+fn session_id(name: Option<String>) -> String {
+    let id = match name {
         Some(named) => format!("cli-{named}"),
         None => workspace_session(&std::env::current_dir().unwrap_or_default()),
     };
@@ -117,7 +131,18 @@ pub(crate) fn may_start_browser() -> Result<()> {
 
 impl Daemon {
     pub(crate) fn attach(address: String) -> Result<Self> {
-        Ok(Self { address, session: session_id(), limits: Limits::from_env()?, token: http::token()? })
+        let isolated = crate::env::flag("ISOLATED")?.unwrap_or(false);
+        Ok(Self {
+            address,
+            session: session_id(crate::env::var("SESSION")),
+            isolated,
+            limits: Limits::from_env()?,
+            token: http::token()?,
+        })
+    }
+
+    pub(crate) fn name_session(&mut self, name: &str) {
+        self.session = session_id(Some(name.to_owned()));
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -160,6 +185,8 @@ impl Daemon {
         if found.as_deref().is_some_and(http::ours) {
             stop(&daemon.address, &daemon.limits).await?;
         }
+        #[cfg(windows)]
+        keep_stdio_from_children();
         let mut serve = std::process::Command::new(serve_with);
         serve.arg("--serve");
         if named {
@@ -197,7 +224,13 @@ impl Daemon {
     /// A transport failure is an error; a command that ran and failed is an
     /// outcome with `ok: false`.
     pub(crate) async fn call(&self, command: &str, args: Value) -> Result<Outcome> {
-        let request = serde_json::to_string(&Request { command: command.to_owned(), args })?;
+        self.ask(command, args, false).await
+    }
+
+    /// `call`, the answer carrying the page as data when it is `detailed`.
+    pub(crate) async fn ask(&self, command: &str, args: Value, detailed: bool) -> Result<Outcome> {
+        let request = Request { command: command.to_owned(), args, detailed, isolated: self.isolated };
+        let request = serde_json::to_string(&request)?;
         tokio::time::timeout(self.limits.rpc, self.exchange(request)).await.map_err(|_| {
             Error::Timeout("daemon request; the operation may still be running, verify before retrying")
         })?

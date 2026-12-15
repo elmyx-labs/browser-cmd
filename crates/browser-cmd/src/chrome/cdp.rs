@@ -25,11 +25,15 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
+use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderName;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::chrome::events::Events;
 use crate::settings::Dialogs;
+use crate::settings::remote::{Headers, shown};
 use crate::{Error, Result};
 
 /// How often a closed resource is asked after again, while waiting for the
@@ -77,16 +81,42 @@ impl Cdp {
     /// Connect, and answer every dialog a page opens from then on as `dialogs`
     /// says, at once, because a dialog left standing stops its tab.
     pub(crate) async fn connect(url: &str, timeout: Duration, dialogs: Dialogs) -> Result<Self> {
+        Self::connect_within(url, &Headers::default(), timeout, timeout, dialogs).await
+    }
+
+    /// [`Cdp::connect`], given `patience` to be let in: one connection, held
+    /// open for as long, where a person has to allow it. Each command after
+    /// that still gets `timeout`. `headers` ride on the request, for a relay
+    /// that asks for them.
+    pub(crate) async fn connect_within(
+        url: &str,
+        headers: &Headers,
+        patience: Duration,
+        timeout: Duration,
+        dialogs: Dialogs,
+    ) -> Result<Self> {
         // The browser answers in one message however large the page is: a size
         // limit here would close the connection on the pages that most need reading.
         let unlimited = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let connecting = tokio_tungstenite::connect_async_with_config(url, Some(unlimited), false);
-        let (socket, _) = tokio::time::timeout(timeout, connecting)
+        let shown = shown(url);
+        let refused = |error: &dyn std::fmt::Display| {
+            Error::Tool(format!("browser daemon cannot connect to Chrome DevTools at {shown}: {error}"))
+        };
+        let mut request = url.into_client_request().map_err(|error| refused(&error))?;
+        for (name, value) in headers.iter() {
+            let name = HeaderName::try_from(name).map_err(|error| refused(&error))?;
+            request.headers_mut().insert(name, value.parse().map_err(|error| refused(&error))?);
+        }
+        let tls = match request.uri().scheme_str() {
+            Some("wss") => Some(Connector::Rustls(crate::chrome::tls::config()?)),
+            _ => None,
+        };
+        let connecting =
+            tokio_tungstenite::connect_async_tls_with_config(request, Some(unlimited), false, tls);
+        let (socket, _) = tokio::time::timeout(patience, connecting)
             .await
-            .map_err(|_| Error::Tool(format!("connecting to {url} timed out")))?
-            .map_err(|error| {
-                Error::Tool(format!("browser daemon cannot connect to Chrome DevTools at {url}: {error}"))
-            })?;
+            .map_err(|_| Error::Tool(format!("connecting to {shown} timed out")))?
+            .map_err(|error| refused(&error))?;
         let (mut sink, mut stream) = socket.split();
         let (out, mut queue) = mpsc::unbounded_channel::<String>();
         let waiting: Waiting = Arc::default();
@@ -196,7 +226,17 @@ impl Cdp {
     /// override, each held until it has it.
     pub(crate) async fn disguise(&self, identity: Value) -> Result<()> {
         self.events().disguise = Some(identity);
-        self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets()).await.map(drop)
+        self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets(&[])).await.map(drop)
+    }
+
+    /// Hold every tab prepared from here on to these sites, and each window
+    /// one of them opens, attached to at its start so its first request is held too.
+    pub(crate) async fn bound(&self, sites: Vec<String>) -> Result<()> {
+        self.events().boundary.sites = sites;
+        self.events().joining = true;
+        let held = self.call(None, "Target.setAutoAttach", crate::chrome::events::hold_targets(&[])).await;
+        self.events().joining = false;
+        held.map(drop)
     }
 
     /// The browser's own user agent.

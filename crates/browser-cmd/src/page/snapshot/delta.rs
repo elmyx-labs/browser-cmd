@@ -15,11 +15,11 @@ impl Refs {
         role: &str,
         name: &str,
         handle: Option<&str>,
-        value: &str,
+        showing: &str,
         fresh: bool,
     ) -> Option<&'static str> {
         if let Some(handle) = handle {
-            self.value.insert(handle.to_owned(), value.to_owned());
+            self.showing.insert(handle.to_owned(), showing.to_owned());
         }
         let key = format!("{role}\u{1}{name}");
         let count = self.shown.entry(key.clone()).or_default();
@@ -29,10 +29,10 @@ impl Refs {
         if !self.before.is_empty() && (fresh || *count > self.before.get(&key).copied().unwrap_or(0)) {
             Some(NEW)
         } else if let Some(handle) = handle
-            && self.was_value.get(handle).is_some_and(|was| *was != value)
+            && self.was_showing.get(handle).is_some_and(|was| *was != showing)
         {
-            // The same node, showing something else: what typing and
-            // choosing do, which neither appearing nor going away records.
+            // The same node, showing something else: what typing, choosing
+            // and ticking do, which neither appearing nor going away records.
             Some(" [changed]")
         } else {
             None
@@ -158,6 +158,55 @@ mod tests {
         let fresh = refs.render(&page(form("", true)), false, false).unwrap().0;
         assert!(!fresh.contains("[new]") && !fresh.contains("[changed]"), "{fresh}");
         assert_eq!(refs.gone(), None);
+    }
+
+    /// A tick, a button let through, a tab chosen, a menu opened: each is on
+    /// the node's line, so the line that reads differently is one that changed.
+    /// Where a link goes is not on an action's line, and a new ref generation
+    /// or place in the tree is not a change either.
+    #[test]
+    fn a_line_whose_printed_state_changed_is_marked_and_one_that_only_moved_is_not() {
+        let page = |flag: Option<(&str, &str)>, lead: bool, url: &str| {
+            let mut control = serde_json::json!({"nodeId":"3","ignored":false,"role":{"value":"checkbox"},
+                "name":{"value":"Agree"},"parentId":"1","backendDOMNodeId":3,
+                "properties":[{"name":"focusable","value":{"value":true}}]});
+            let properties = control["properties"].as_array_mut().unwrap();
+            properties
+                .extend(flag.map(|(key, value)| serde_json::json!({"name":key,"value":{"value":value}})));
+            let link = serde_json::json!({"nodeId":"4","ignored":false,"role":{"value":"link"},
+                "name":{"value":"Terms"},"parentId":"1","backendDOMNodeId":4,
+                "properties":[{"name":"url","value":{"value":url}}]});
+            let root = serde_json::json!({"nodeId":"1","role":{"value":"RootWebArea"},"name":{"value":"Form"},
+                "childIds": if lead { vec!["4", "3"] } else { vec!["3", "4"] }});
+            vec![("main".to_owned(), "page".to_owned(), vec![root, control, link])]
+        };
+        for (key, value) in [
+            ("checked", "true"),
+            ("checked", "mixed"),
+            ("selected", "true"),
+            ("expanded", "true"),
+            ("disabled", "true"),
+            ("required", "true"),
+            ("readonly", "true"),
+            ("level", "2"),
+        ] {
+            let mut refs = Refs::default();
+            refs.render(&page(None, false, "https://a.test/terms"), false, false).unwrap();
+            let handle = refs.handle_for(3).unwrap();
+            let set = refs
+                .render(&page(Some((key, value)), false, "https://a.test/terms"), false, false)
+                .unwrap()
+                .0;
+            let line = format!("- checkbox \"Agree\" @{handle} [changed] [{key}={value}]");
+            assert!(set.contains(&line), "{key} set: {set}");
+            let still =
+                refs.render(&page(Some((key, value)), true, "https://a.test/terms"), false, true).unwrap().0;
+            assert!(!still.contains("[changed]") && !still.contains("[new]"), "{key} moved: {still}");
+            let cleared = refs.render(&page(None, true, "https://a.test/other"), false, false).unwrap().0;
+            let line = format!("- checkbox \"Agree\" @{handle} [changed]");
+            assert!(cleared.lines().any(|shown| shown.trim() == line), "{key} cleared: {cleared}");
+            assert_eq!(cleared.matches("[changed]").count(), 1, "an address is not on the line: {cleared}");
+        }
     }
 
     /// After an action on the same document, only what it changed is said,

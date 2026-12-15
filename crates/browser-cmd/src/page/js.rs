@@ -25,6 +25,7 @@ scripts! {
     FILE_INPUT = "file_input.js";
     IMAGES = "images.js";
     LIST = "list.js";
+    LOCAL_STORAGE = "local_storage.js";
     LOCATE = "locate.js";
     MARKUP = "markup.js";
     OPTION = "option.js";
@@ -34,11 +35,14 @@ scripts! {
     QUIET = "quiet.js";
     REACH = "reach.js";
     READ = "read.js";
+    REORDER_DROP = "reorder_drop.js";
     SCROLL_TO_TEXT = "scroll_to_text.js";
     SELECT_OPTION = "select_option.js";
+    SET_LOCAL_STORAGE = "set_local_storage.js";
     SET_VALUE = "set_value.js";
     SUBMITS = "submits.js";
     SUGGESTIONS = "suggestions.js";
+    TOOK_FOCUS = "took_focus.js";
     VIEWPORT = "viewport.js";
     WALL = "wall.js";
     WEBGL_RENDERER = "webgl_renderer.js";

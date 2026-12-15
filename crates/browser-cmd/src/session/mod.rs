@@ -7,6 +7,7 @@ pub(crate) mod document;
 pub(crate) mod land;
 pub(crate) mod notes;
 mod output;
+mod page;
 mod pdf;
 mod state;
 mod visual;
@@ -28,7 +29,7 @@ pub(crate) use after::after;
 use awareness::Awareness;
 use document::Document;
 use output::Output;
-pub(crate) use output::{Image, Outcome};
+pub(crate) use output::{Element, Image, Outcome, Page};
 
 /// What a command does with a session and its arguments.
 pub(crate) type Run =
@@ -68,11 +69,14 @@ impl Host {
         Session::new(self.clone(), &name, None)
     }
 
-    /// A caller's session, whose tabs are kept in the workspace under its name.
+    /// A caller's session, whose tabs are kept in the workspace under its
+    /// name; `isolated`, they live in a browser context of its own.
     #[must_use]
-    pub(crate) fn named_session(self: &Rc<Self>, name: &str) -> Session {
-        let file = crate::tabs::store::path(self.settings(), name);
-        Session::new(self.clone(), name, Some(file))
+    pub(crate) fn named_session(self: &Rc<Self>, name: &str, isolated: bool) -> Session {
+        let file = crate::tabs::store::path(self.settings(), name, isolated);
+        let mut session = Session::new(self.clone(), name, Some(file));
+        session.book.isolated = isolated;
+        session
     }
 }
 
@@ -118,15 +122,24 @@ impl Session {
         acting: bool,
         run: Run,
         args: Value,
+        detailed: bool,
     ) -> Outcome {
         self.output.picture = None;
+        self.output.saved.borrow_mut().clear();
         self.missed.set(false);
         let revision = self.document.refs.revision();
         let asked = args.to_string();
         // What is open before an action that may open or close a tab; after()
         // follows it, and a command that ends without after() is followed here.
         let restored = crate::tabs::begin(self, changing, acting).await;
-        let mut result = match self.outside_sites(name).await {
+        let outside = self.outside_sites(name).await;
+        let refused = outside.is_some();
+        let mut result = match outside {
+            _ if name == "cdp" && self.settings().sites_only => Err(Error::Tool(
+                "cdp is refused while BROWSER_CMD_SITES_ONLY keeps the agent's tabs on the sites allowed: a raw \
+                 DevTools method could lift that"
+                    .into(),
+            )),
             Some(host) => Err(Error::Tool(format!(
                 "acting on {host} is outside the sites allowed ({}); the page can be read, not acted on",
                 self.host.settings().sites.join(", ")
@@ -156,7 +169,7 @@ impl Session {
         };
         let mut output = match &result {
             Ok(output) => output.clone(),
-            Err(error) => format!("Error: {error}"),
+            Err(error) => crate::text::fence::inert(&format!("Error: {error}")),
         };
         if matches!(result, Err(Error::Unacknowledged(_)))
             && let Some((notes, next)) = crate::tabs::close::replace_hung(self).await
@@ -188,14 +201,26 @@ impl Session {
             output.push_str("\n\n");
             output.push_str(&awareness);
         }
+        let page = match detailed {
+            true => Some(self.page(self.document.refs.revision() != revision).await),
+            false => None,
+        };
         match result {
             Ok(_) => Outcome {
                 ok: true,
                 output,
                 images: self.output.picture.take().into_iter().collect(),
-                error: None,
+                page,
+                ..Outcome::default()
             },
-            Err(error) => Outcome::failed(output, error.kind()),
+            Err(error) => {
+                let code = match &error {
+                    _ if refused => "site-not-allowed",
+                    Error::Tool(_) if self.missed.get() => "element-not-found",
+                    error => error.code(),
+                };
+                Outcome { code: Some(code.into()), page, ..Outcome::failed(output, error.kind()) }
+            }
         }
     }
 

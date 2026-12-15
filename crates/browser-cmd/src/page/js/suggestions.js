@@ -1,6 +1,9 @@
 function (phase, words) {
-  // Called on a field. 'start', before typing: watch the page and remember what
-  // is already on it. 'look', after: the suggestions now shown under the field.
+  // 'start', called on the field named, before typing: watch the page and
+  // remember what is already on it. 'moved', called on another field that took
+  // the focus, before typing: the list it opened with is what is already there.
+  // 'look', called on the field that took the text, after: the suggestions now
+  // shown under it.
   const OPTIONS = 20;
   const OPTION_CHARS = 200;
   // Lists of suggestion widgets that give their options no role.
@@ -62,6 +65,7 @@ function (phase, words) {
     if (g.__choose) g.__choose.observer.disconnect();
     const c = g.__choose = { last: now, options: [], before: new WeakSet(document.querySelectorAll('*')) };
     // The field's wrapper, where a widget keeps its chips and hidden value.
+    c.original = norm(typeof field.value === 'string' ? field.value : field.innerText);
     c.scope = field;
     for (let i = 0; i < 3 && c.scope.parentElement; i++) c.scope = c.scope.parentElement;
     c.observer = new MutationObserver(() => { c.last = performance.now(); });
@@ -71,15 +75,39 @@ function (phase, words) {
     return { words: words.map(norm), datalist: listed || null };
   }
   const c = g.__choose;
+  if (phase === 'moved') {
+    if (c) c.baseline = find().map(textOf).join('\n');
+    return null;
+  }
+  c.field = field;
   if (c.typed === undefined) {
     c.typed = now;
     c.hidden = [...c.scope.querySelectorAll('input[type=hidden]')].map((e) => [e, e.value]);
   }
-  c.options = find().slice(0, OPTIONS);
+  c.query = norm(typeof field.value === 'string' ? field.value : field.innerText);
+  // Filter the node and its name together. The index used for clicking and
+  // for naming a ref must still point at that node after skipping decorators.
+  c.options = [];
+  const options = [];
+  const labels = [];
+  const disabled = (e) => e.getAttribute('aria-disabled') === 'true' || e.matches('[disabled]');
+  // Lists recycle their rows while a snapshot is taken or the pointer travels.
+  // A connected node with different words is no longer the option we ranked.
+  c.current = (index) => {
+    const row = c.options[index];
+    return row && row.isConnected && visible(row) && !disabled(row)
+      && row.getAttribute('aria-label') === labels[index].aria
+      && textOf(row) === labels[index].text;
+  };
+  for (const e of find().slice(0, OPTIONS)) {
+    const full = textOf(e);
+    const text = full.slice(0, OPTION_CHARS);
+    const key = norm(text);
+    if (!key) continue;
+    c.options.push(e);
+    labels.push({ aria: e.getAttribute('aria-label'), text: full });
+    options.push({ text, key, disabled: disabled(e) });
+  }
   c.list = c.options.length ? c.options[0].closest('[role=listbox],[role=menu]') || c.options[0].parentElement : null;
-  const options = c.options.map((e) => {
-    const text = textOf(e).slice(0, OPTION_CHARS);
-    return { text, key: norm(text), disabled: e.getAttribute('aria-disabled') === 'true' || e.matches('[disabled]') };
-  });
   return { options, quiet: now - c.last, fresh: c.last > c.typed || options.map((o) => o.text).join('\n') !== c.baseline };
 }

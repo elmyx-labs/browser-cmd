@@ -1,5 +1,6 @@
 # Installs the browser-cmd binary from GitHub Releases on Windows, checked against the release's SHA256SUMS,
-# and its agent skill for every coding agent found on this machine (Claude Code, Codex, Pi).
+# and its agent skill for every coding agent found on this machine (Claude Code, Codex, Pi, Gemini CLI,
+# opencode, Goose, Hermes).
 param([switch]$NoSkills)
 $ErrorActionPreference = 'Stop'
 
@@ -26,9 +27,13 @@ try {
     Expand-Archive "$tmp\$asset" -DestinationPath $tmp
     $unpacked = "$tmp\browser-cmd-$target"
 
+    $skill = "$unpacked\skills\browser-cmd\SKILL.md"
+    if (-not $NoSkills -and -not (Test-Path -LiteralPath $skill -PathType Leaf)) { throw "missing skill in $asset" }
+    $build = & "$unpacked\browser-cmd.exe" --version
+    if ($LASTEXITCODE -ne 0) { throw "could not run browser-cmd from $asset" }
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     Copy-Item "$unpacked\browser-cmd.exe" "$binDir\browser-cmd.exe" -Force
-    Write-Host "Installed $(& "$binDir\browser-cmd.exe" --version) to $binDir"
+    Write-Host "Installed $build to $binDir"
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (($userPath -split ';') -notcontains $binDir) {
         [Environment]::SetEnvironmentVariable('Path', "$binDir;$userPath", 'User')
@@ -36,25 +41,34 @@ try {
         Write-Host "Added $binDir to your PATH; terminals opened from now on see it."
     }
 
-    # The skill goes where each agent on this machine reads skills: Claude Code in ~\.claude\skills,
-    # Codex and Pi in ~\.agents\skills. An agent whose directory is absent is not installed here.
+    # The skill goes where each agent on this machine reads skills: Claude Code in ~\.claude\skills, Hermes
+    # in ~\.hermes\skills, the others in ~\.agents\skills. An agent whose directory is absent is not
+    # installed here.
     if (-not $NoSkills) {
-        $skill = "$unpacked\skills\browser-cmd\SKILL.md"
         $installed = @()
         if (Test-Path "$HOME\.claude") {
             Put-Skill $skill "$HOME\.claude\skills\browser-cmd"
             $installed += 'Claude Code (/browser-cmd)'
         }
-        if ((Test-Path "$HOME\.codex") -or (Test-Path "$HOME\.pi") -or (Test-Path "$HOME\.agents")) {
+        $shared = @()
+        if (Test-Path "$HOME\.codex") { $shared += 'Codex ($browser-cmd)' }
+        if (Test-Path "$HOME\.pi") { $shared += 'Pi (/skill:browser-cmd)' }
+        if (Test-Path "$HOME\.gemini") { $shared += 'Gemini CLI' }
+        if (Test-Path "$HOME\.config\opencode") { $shared += 'opencode' }
+        if (Test-Path "$HOME\.config\goose") { $shared += 'Goose' }
+        if ($shared -or (Test-Path "$HOME\.agents")) {
             Put-Skill $skill "$HOME\.agents\skills\browser-cmd"
-            if (Test-Path "$HOME\.codex") { $installed += 'Codex ($browser-cmd)' }
-            if (Test-Path "$HOME\.pi") { $installed += 'Pi (/skill:browser-cmd)' }
+            $installed += $shared
+        }
+        if (Test-Path "$HOME\.hermes") {
+            Put-Skill $skill "$HOME\.hermes\skills\browser-cmd"
+            $installed += 'Hermes'
         }
         if ($installed) {
-            Write-Host "Installed the browser-cmd skill for: $($installed -join ' ')"
+            Write-Host "Installed the browser-cmd skill for: $($installed -join ', ')"
             Write-Host 'A new session sees it; a running one may need /reload-skills (Claude Code) or /reload (Pi).'
         } else {
-            Write-Host 'No coding agent found (~\.claude, ~\.codex, ~\.pi); the skill is skills\browser-cmd\SKILL.md in the release archive.'
+            Write-Host 'No coding agent found; the skill is skills\browser-cmd\SKILL.md in the release archive.'
         }
     }
 } finally {

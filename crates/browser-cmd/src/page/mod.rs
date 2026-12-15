@@ -11,6 +11,7 @@ pub(crate) mod overlay;
 pub(crate) mod reading;
 pub(crate) mod settle;
 pub(crate) mod snapshot;
+pub(crate) mod storage;
 pub(crate) mod view;
 pub(crate) mod walls;
 pub(crate) mod world;
