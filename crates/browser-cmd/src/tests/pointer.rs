@@ -592,6 +592,29 @@ async fn real_chrome_refuses_an_empty_link_under_text_with_its_own_listener() {
     }
 }
 
+/// Google Flights hears the row's click at the document, not on the row, and
+/// lets the pointer pass through the link: no listener on the row vouches for
+/// it, and the page's own word that the link takes no click does.
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn real_chrome_clicks_a_link_the_pointer_passes_through_by_its_row() {
+    let address = serve(
+        rows(&[""])
+            .replace(r#"<li onclick="out.textContent='picked 0'">"#, "<li>")
+            .replace("[role=link]{", "[role=link]{pointer-events:none;")
+            + "<script>document.addEventListener('click', (e) => {
+            if (e.target.closest('li') && !e.target.closest('button')) out.textContent = 'picked 0';
+        })</script>",
+    );
+    on_page(address, async |session, _| {
+        let clicked = session.execute("click", json!({ "ref": "Select flight 0" })).await;
+        assert!(clicked.ok, "{}", clicked.output);
+        let read = session.execute("eval", json!({ "expression": "out.textContent" })).await;
+        assert!(read.output.contains("picked 0"), "{}", read.output);
+    })
+    .await;
+}
+
 /// The row must handle the click on behalf of the link. Geometry alone
 /// cannot make sibling text forward an event to a link.
 #[tokio::test]
