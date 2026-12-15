@@ -111,7 +111,8 @@ cargo install --locked --git https://github.com/elmyx-labs/browser-cmd browser-c
 - **Every command comes back.** A command answers within about half a minute even on a stuck tab and says
   what it knows: done, not started, or outcome unknown. A headless browser nobody uses stops by itself.
 - **The page after every action.** An action prints the full tree on a new page and only what changed on a
-  page already shown, so the agent needs no separate snapshot call between steps.
+  page already shown, a box ticked or a tab selected included, so the agent needs no separate snapshot call
+  between steps. A failed action ends with the page as it stands.
 - **Signed in once, used anywhere.** `state save` writes a sign-in to a file and `state load` brings it to
   a headless browser on a server or in CI, or to a [browser running elsewhere](docs/remote-browser.md).
 - **Kept to the sites you name.** `sites` limits where the agent may act, `sites_only` where its tabs may
@@ -135,10 +136,12 @@ browser-cmd navigate https://example.com      # opens the page, prints its state
 browser-cmd snapshot full                     # the full readable accessibility tree
 browser-cmd click @e4803152.3                 # refs are opaque: copy them whole from the latest state
 browser-cmd type @e4803152.5 "hello" submit   # type into a field and press Enter
+browser-cmd scroll down 500                   # 500 px; scroll "Reviews" goes to that text
 browser-cmd text                              # the rendered page text, bounded
 browser-cmd extract fields='{"title":"h2","link":"a@href"}' each=article
 browser-cmd verify text="Order placed"        # fails unless the page says it
 browser-cmd screenshot                        # saved under media/browser/
+browser-cmd state save shop.json              # the sign-in, for state load in another browser
 browser-cmd close                             # end the session; the browser stays warm
 ```
 
