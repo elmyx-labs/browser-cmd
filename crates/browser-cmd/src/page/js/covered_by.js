@@ -89,6 +89,9 @@ function(x, y, alternate) {
         // Markup cannot tell whether a listener installed with addEventListener
         // intercepts the click. Let Chrome check both paths to the common row.
         if (plain) {
+            // A link the page lets the pointer pass through cannot take the click
+            // itself: the row under it is the only face it has.
+            if (getComputedStyle(this).pointerEvents === 'none') return null;
             const branch = (e) => {
                 while (e.parentElement !== shared) e = e.parentElement;
                 return e;
