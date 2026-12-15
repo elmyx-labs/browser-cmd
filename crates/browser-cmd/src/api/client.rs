@@ -55,6 +55,18 @@ pub(crate) async fn daemon_at(address: &str, limits: &Limits) -> Result<Option<S
     tokio::time::timeout(limits.io, probe).await.unwrap_or(Ok(None))
 }
 
+/// On Windows a child is handed every handle of ours that can be inherited,
+/// and the pipes our caller reads us through are such: the daemon would hold
+/// them, and the caller would wait for the daemon to end, not for us. Each is
+/// swapped for a copy no child inherits, and the one we were given is closed.
+#[cfg(windows)]
+fn keep_stdio_from_children() {
+    use filedescriptor::{FileDescriptor, StdioDescriptor};
+    let _ = FileDescriptor::redirect_stdio(&std::io::stdin(), StdioDescriptor::Stdin);
+    let _ = FileDescriptor::redirect_stdio(&std::io::stdout(), StdioDescriptor::Stdout);
+    let _ = FileDescriptor::redirect_stdio(&std::io::stderr(), StdioDescriptor::Stderr);
+}
+
 /// The daemon's log, opened for it to write to: what the last daemon said is
 /// kept until the file is large, and nowhere at all if it cannot be opened.
 fn log() -> std::process::Stdio {
@@ -173,6 +185,8 @@ impl Daemon {
         if found.as_deref().is_some_and(http::ours) {
             stop(&daemon.address, &daemon.limits).await?;
         }
+        #[cfg(windows)]
+        keep_stdio_from_children();
         let mut serve = std::process::Command::new(serve_with);
         serve.arg("--serve");
         if named {
