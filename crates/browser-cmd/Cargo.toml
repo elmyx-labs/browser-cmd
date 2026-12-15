@@ -31,3 +31,6 @@ url.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
+
+[target."cfg(windows)".dependencies]
+filedescriptor = "0.8"
