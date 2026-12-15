@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
+- `click` on a link the page lets the pointer pass through (`pointer-events: none`), laid over a row whose
+  text takes the click, clicks the row: a Google Flights result is picked by its link, which was refused as
+  covered by the row's text.
 - An action whose page closes its tab a moment later, while the page settles, ends on the tab the session
   was on before and says `This tab closed; switched to …`; it failed with `Session with given id not found`.
 
