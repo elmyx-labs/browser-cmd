@@ -89,6 +89,32 @@ async fn a_challenge_that_reloads_itself_has_not_cleared() {
 
 #[tokio::test]
 #[ignore = "requires installed Chrome; run with --include-ignored"]
+async fn a_challenge_caught_between_two_reloads_is_still_seen() {
+    // Reloads itself without a pause until the time in its address, then stands still.
+    let address = serve(
+        "<!doctype html><title>Just a moment...</title><p>Performing security verification</p>\
+         <script>const until = +new URLSearchParams(location.search).get('until');\
+         if (Date.now() < until) location.replace('/?until=' + until + '&at=' + Date.now())</script>"
+            .into(),
+    );
+    let waits = |settings: &mut Settings| {
+        short_waits(settings);
+        settings.waits.widget = std::time::Duration::from_secs(15);
+    };
+    on_page_with(address, waits, async |session, _| {
+        // Longer than a command waits for a page to go quiet, so the look falls inside it.
+        let storm = "location.replace('/?until=' + (Date.now() + 6000))";
+        session.execute("eval", json!({ "expression": storm })).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let tab = session.current().await.unwrap();
+        let seen = crate::session::wall::first(&mut World::new(), &tab, &session.settings().waits).await;
+        assert_eq!(seen, Some(Wall::Cloudflare));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires installed Chrome; run with --include-ignored"]
 async fn a_token_challenge_is_waited_out_rather_than_shown_as_an_empty_page() {
     // Empty while the token is worked out, then the page it was guarding.
     let address = serve(

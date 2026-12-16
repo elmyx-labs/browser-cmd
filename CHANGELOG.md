@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A challenge page caught while it reloads itself is looked at again and named: `navigate` answers
+  `Still behind a Cloudflare challenge …`; it answered a plain `Navigated.` over the challenge's empty page.
+
 ## 0.3.1
 
 - `click` on a link the page lets the pointer pass through (`pointer-events: none`), laid over a row whose

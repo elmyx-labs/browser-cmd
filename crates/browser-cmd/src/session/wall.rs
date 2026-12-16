@@ -46,7 +46,7 @@ impl Stand {
 /// Meet whatever stands in front of the page: wait out or tick a passable
 /// wall; one that cannot be passed is left standing.
 pub(crate) async fn face(world: &mut World, tab: &Tab, waits: &Waits, hand: &mut Hand) -> Option<Stand> {
-    let wall = detect(world, tab, waits).await.ok().flatten()?;
+    let wall = first(world, tab, waits).await?;
     if !wall.passable() {
         return Some(Stand { wall, stood: None });
     }
@@ -62,6 +62,20 @@ pub(crate) async fn face(world: &mut World, tab: &Tab, waits: &Waits, hand: &mut
         passed = Passed::Stuck;
     }
     Some(Stand { wall, stood: Some((passed, took, settled)) })
+}
+
+/// The wall in front of the page once the page can be examined: a challenge
+/// reloads itself, and a page caught between two documents is looked at again.
+pub(crate) async fn first(world: &mut World, tab: &Tab, waits: &Waits) -> Option<Wall> {
+    let deadline = Instant::now() + waits.widget;
+    loop {
+        match detect(world, tab, waits).await {
+            Err(crate::Error::DocumentChanged) if Instant::now() < deadline => {
+                tokio::time::sleep(waits.poll).await;
+            }
+            seen => return seen.ok().flatten(),
+        }
+    }
 }
 
 /// Stand at a wall the way a person does: read for a moment, since it often
