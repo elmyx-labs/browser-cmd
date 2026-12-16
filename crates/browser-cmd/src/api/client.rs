@@ -156,41 +156,48 @@ impl Daemon {
     /// the same profile.
     pub(crate) async fn connect(serve_with: &Path) -> Result<Self> {
         let named = crate::env::var("ADDR").is_some();
-        let daemon = Self::attach(http::address())?;
-        let found = daemon_at(&daemon.address, &daemon.limits).await?;
-        match found.as_deref() {
-            Some(build) if build == http::SERVER => return Ok(daemon),
-            // A daemon of another build makes way for one of this one.
-            Some(build) if http::ours(build) => {}
-            // Anything else is not ours to stop, or to send a token to: a port
-            // that was named is refused, the usual one left to its program.
-            Some(_) if named => {
-                return Err(Error::Tool(format!(
-                    "{} is taken by something that is not browser-cmd; set BROWSER_CMD_ADDR to a free \
-                     HOST:PORT",
-                    daemon.address
-                )));
+        let limits = Limits::from_env()?;
+        let address = http::address();
+        let found = match &address {
+            Some(address) => daemon_at(address, &limits).await?,
+            None => None,
+        };
+        if let Some(address) = &address {
+            match found.as_deref() {
+                Some(build) if build == http::SERVER => return Self::attach(address.clone()),
+                // A daemon of another build makes way for one of this one.
+                Some(build) if http::ours(build) => {}
+                // Anything else is not ours to stop, or to send a token to: a port
+                // that was named is refused, the usual one left to its program.
+                Some(_) if named => {
+                    return Err(Error::Tool(format!(
+                        "{address} is taken by something that is not browser-cmd; set BROWSER_CMD_ADDR to a \
+                         free HOST:PORT"
+                    )));
+                }
+                Some(_) | None => {}
             }
-            Some(_) | None => {}
-        }
-        if !http::endpoint(&daemon.address).is_ok_and(|url| http::loopback(&url)) {
-            return Err(Error::Tool("remote daemon is unavailable; start it on its host".into()));
+            if !http::endpoint(address).is_ok_and(|url| http::loopback(&url)) {
+                return Err(Error::Tool("remote daemon is unavailable; start it on its host".into()));
+            }
         }
         may_start_browser()?;
         // What the daemon would refuse at startup is refused here, where the reason is seen.
         let settings = crate::api::app::settings()?;
         if !named {
-            crate::api::app::check_browser_network(&settings, daemon.limits.io).await?;
+            crate::api::app::check_browser_network(&settings, limits.io).await?;
         }
-        if found.as_deref().is_some_and(http::ours) {
-            stop(&daemon.address, &daemon.limits).await?;
+        if let Some(address) = &address
+            && found.as_deref().is_some_and(http::ours)
+        {
+            stop(address, &limits).await?;
         }
         #[cfg(windows)]
         keep_stdio_from_children();
         let mut serve = std::process::Command::new(serve_with);
         serve.arg("--serve");
-        if named {
-            serve.arg(&daemon.address);
+        if named && let Some(address) = &address {
+            serve.arg(address);
         }
         let mut child = serve
             .stdin(std::process::Stdio::null())
@@ -200,9 +207,9 @@ impl Daemon {
             .map_err(|error| Error::Tool(format!("cannot start the browser daemon: {error}")))?;
         let ready = async {
             loop {
-                let at = if named { Some(daemon.address.clone()) } else { crate::api::app::recorded() };
+                let at = if named { address.clone() } else { crate::api::app::recorded() };
                 if let Some(at) = at
-                    && daemon_at(&at, &daemon.limits).await?.as_deref() == Some(http::SERVER)
+                    && daemon_at(&at, &limits).await?.as_deref() == Some(http::SERVER)
                 {
                     return Ok(at);
                 }
@@ -215,9 +222,8 @@ impl Daemon {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         };
-        let address = tokio::time::timeout(daemon.limits.io, ready)
-            .await
-            .map_err(|_| Error::Timeout("daemon startup"))??;
+        let address =
+            tokio::time::timeout(limits.io, ready).await.map_err(|_| Error::Timeout("daemon startup"))??;
         Self::attach(address)
     }
 
@@ -243,10 +249,7 @@ impl Daemon {
         }
         // The token set, else the one a daemon on this machine made for itself: read now,
         // since the daemon this command started wrote it after the command began.
-        let token = self
-            .token
-            .clone()
-            .or_else(|| std::fs::read_to_string(crate::api::app::token_file(&self.address)).ok());
+        let token = self.token.clone().or_else(|| crate::api::app::read_token(&self.address));
         let authorization =
             token.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
         let head = format!(

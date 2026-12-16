@@ -117,11 +117,24 @@ pub(crate) fn log() -> std::path::PathBuf {
     }
 }
 
-/// The daemon no `BROWSER_CMD_ADDR` names, one per user beside one for a
-/// person's own Chrome, writes its address to `daemon.addr` and holds
-/// `daemon.lock` for as long as it serves.
+/// The default daemon's slot name: `own`, `mine`, and each `cdp` target get
+/// separate slots so an attached/broken `cdp` config never hijacks the default
+/// browser daemon used by other workspaces.
+fn daemon_slot(mine: bool, cdp: Option<&str>) -> String {
+    if mine {
+        "daemon-mine".into()
+    } else if let Some(endpoint) = cdp {
+        format!("daemon-cdp-{:016x}", crate::workspace::digest(endpoint))
+    } else {
+        "daemon".into()
+    }
+}
+
+/// The daemon no `BROWSER_CMD_ADDR` names writes its address to `<slot>.addr`,
+/// holds `<slot>.lock` for as long as it serves, and keeps its token in `<slot>.token`.
 fn default_daemon(home: &std::path::Path, what: &str) -> std::path::PathBuf {
-    home.join(format!("{}.{what}", if http::mine() { "daemon-mine" } else { "daemon" }))
+    let slot = daemon_slot(http::mine(), crate::env::var("CDP").as_deref());
+    home.join(format!("{slot}.{what}"))
 }
 
 /// Where the default daemon said it listens, while the daemon that said so
@@ -141,10 +154,10 @@ fn recorded_in(home: &std::path::Path) -> Option<String> {
 }
 
 /// The default daemon's listener: its usual port, or one the system hands out
-/// when another program has that, its address written for clients to find,
-/// and the lock it holds while it serves. A second default daemon finds the
-/// lock taken and leaves, as one that lost a port would.
-async fn listen_default(home: &std::path::Path, usual: &str) -> Result<(TcpListener, std::fs::File)> {
+/// when another program has that (or when no usual port is fixed), its address
+/// written for clients to find, and the lock it holds while it serves. A second
+/// default daemon finds the lock taken and leaves, as one that lost a port would.
+async fn listen_default(home: &std::path::Path, usual: Option<&str>) -> Result<(TcpListener, std::fs::File)> {
     std::fs::create_dir_all(home)?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -157,9 +170,12 @@ async fn listen_default(home: &std::path::Path, usual: &str) -> Result<(TcpListe
             recorded_in(home).unwrap_or_else(|| "an address it has not written yet".into())
         )));
     }
-    let listener = match TcpListener::bind(usual).await {
-        Ok(listener) => listener,
-        Err(_) => TcpListener::bind("127.0.0.1:0").await?,
+    let listener = match usual {
+        Some(usual) => match TcpListener::bind(usual).await {
+            Ok(listener) => listener,
+            Err(_) => TcpListener::bind("127.0.0.1:0").await?,
+        },
+        None => TcpListener::bind("127.0.0.1:0").await?,
     };
     let written = default_daemon(home, "addr.new");
     std::fs::write(&written, listener.local_addr()?.to_string())?;
@@ -167,35 +183,61 @@ async fn listen_default(home: &std::path::Path, usual: &str) -> Result<(TcpListe
     Ok((listener, lock))
 }
 
-/// Where the daemon at `address` keeps the token it made for itself.
-pub(crate) fn token_file(address: &str) -> std::path::PathBuf {
-    kept(address, "token")
+/// Where the daemon keeps the token it made for itself: a fixed per-slot file
+/// for default daemons (so ephemeral ports never leak stale token files), and
+/// per-address when `BROWSER_CMD_ADDR` names the address explicitly.
+fn token_file(address: &str, named: bool) -> std::path::PathBuf {
+    match named {
+        true => kept(address, "token"),
+        false => default_daemon(&home(), "token"),
+    }
+}
+
+/// Read the token written by the daemon at `address`.
+pub(crate) fn read_token(address: &str) -> Option<String> {
+    let named = crate::env::var("ADDR").is_some();
+    std::fs::read_to_string(token_file(address, named))
+        // Fall back to the per-port filename so an already-running daemon from an
+        // earlier build can still be stopped cleanly during upgrade.
+        .or_else(|_| std::fs::read_to_string(kept(address, "token")))
+        .ok()
 }
 
 fn kept(address: &str, what: &str) -> std::path::PathBuf {
     home().join(format!("daemon-{}.{what}", address.replace([':', '/', '\\'], "-")))
 }
 
+/// Removes the token file this daemon created when the daemon exits cleanly.
+struct TokenGuard(Option<std::path::PathBuf>);
+impl Drop for TokenGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// The token this daemon requires: the one set, else one of its own, written
 /// where only this user reads it, so that another user of the machine cannot
 /// drive this one's browser through the loopback port.
-fn own_token(address: &str) -> Result<String> {
+fn own_token(path: std::path::PathBuf) -> Result<(String, TokenGuard)> {
     if let Some(token) = http::token()? {
-        return Ok(token);
+        return Ok((token, TokenGuard(None)));
     }
     let mut random = [0u8; 24];
     getrandom::fill(&mut random)
         .map_err(|error| Error::Tool(format!("no randomness for a token: {error}")))?;
     let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let path = token_file(address);
-    std::fs::create_dir_all(home())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let _ = std::fs::remove_file(&path);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     std::io::Write::write_all(&mut options.open(&path)?, token.as_bytes())?;
-    Ok(token)
+    Ok((token, TokenGuard(Some(path))))
 }
 
 /// A locally launched Chrome publishes DevTools on an ephemeral loopback port.
@@ -243,14 +285,18 @@ async fn daemon(argv: &[String], report: &mut Report) -> Result<()> {
             listen_default(&home(), http::usual()).await.map(|(listener, lock)| (listener, Some(lock)))?
         }
     };
+    let is_named = named.is_some();
     let address = match named {
         Some(address) => address,
         None => listener.local_addr()?.to_string(),
     };
     // Made once the address is this daemon's, so one that lost the race for it leaves the winner's alone.
-    let token = match listener.local_addr()?.ip().is_loopback() {
-        true => Some(own_token(&address)?),
-        false => http::token()?,
+    let (token, _token_guard) = match listener.local_addr()?.ip().is_loopback() {
+        true => {
+            let (token, guard) = own_token(token_file(&address, is_named))?;
+            (Some(token), Some(guard))
+        }
+        false => (http::token()?, None),
     };
     eprintln!(
         "browser-cmd: build {}, process {}, workspace {}",
@@ -310,11 +356,11 @@ mod tests {
         let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let usual = other.local_addr().unwrap().to_string();
         assert_eq!(recorded_in(home.path()), None, "no daemon has written anything");
-        let (listener, lock) = listen_default(home.path(), &usual).await.unwrap();
+        let (listener, lock) = listen_default(home.path(), Some(&usual)).await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         assert_ne!(address, usual, "the usual port belongs to another program");
         assert_eq!(recorded_in(home.path()).as_deref(), Some(address.as_str()));
-        let second = listen_default(home.path(), &usual).await;
+        let second = listen_default(home.path(), Some(&usual)).await;
         assert!(second.is_err_and(|error| error.to_string().contains(&address)), "one default daemon a user");
         drop((listener, lock, other));
         // Released locks are checked in homes of their own: a child another test forks in this process holds
@@ -324,7 +370,24 @@ mod tests {
         std::fs::write(left.path().join("daemon.lock"), "").unwrap();
         assert_eq!(recorded_in(left.path()), None, "an address whose daemon is gone is no address");
         let free = tempfile::tempdir().unwrap();
-        let (listener, _lock) = listen_default(free.path(), &usual).await.unwrap();
+        let (listener, _lock) = listen_default(free.path(), Some(&usual)).await.unwrap();
         assert_eq!(listener.local_addr().unwrap().to_string(), usual, "a free usual port is taken");
+    }
+
+    #[test]
+    fn cdp_endpoints_get_their_own_daemon_slot_and_tokens_clean_up_on_exit() {
+        assert_eq!(daemon_slot(false, None), "daemon");
+        assert_eq!(daemon_slot(true, None), "daemon-mine");
+        assert_eq!(daemon_slot(true, Some("http://127.0.0.1:9222")), "daemon-mine");
+        let a = daemon_slot(false, Some("http://127.0.0.1:9222"));
+        let b = daemon_slot(false, Some("ws://127.0.0.1:9222/devtools/browser"));
+        assert!(a.starts_with("daemon-cdp-") && b.starts_with("daemon-cdp-") && a != b);
+
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("daemon.token");
+        let (token, guard) = own_token(path.clone()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), token);
+        drop(guard);
+        assert!(!path.exists(), "a clean shutdown removes its token file");
     }
 }

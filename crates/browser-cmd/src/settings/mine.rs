@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{Error, Result};
 
-/// Its DevTools WebSocket endpoint, from the port and path noted in the
-/// default profile: in this mode Chrome serves no `/json` discovery, only that path.
-pub(crate) fn endpoint() -> Result<String> {
+/// Where the person's everyday Chrome keeps its profile.
+pub(crate) fn profile() -> Result<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let profile = if cfg!(target_os = "macos") {
         home.map(|home| home.join("Library/Application Support/Google/Chrome"))
@@ -18,10 +17,12 @@ pub(crate) fn endpoint() -> Result<String> {
     } else {
         home.map(|home| home.join(".config/google-chrome"))
     };
-    noted_in(&profile.ok_or_else(|| Error::Config("cannot tell where your Chrome keeps its profile".into()))?)
+    profile.ok_or_else(|| Error::Config("cannot tell where your Chrome keeps its profile".into()))
 }
 
-fn noted_in(profile: &Path) -> Result<String> {
+/// Its DevTools WebSocket endpoint, from the port and path noted in `profile`:
+/// in this mode Chrome serves no `/json` discovery, only that path.
+pub(crate) fn noted_in(profile: &Path) -> Result<String> {
     std::fs::read_to_string(profile.join("DevToolsActivePort"))
         .ok()
         .and_then(|noted| {

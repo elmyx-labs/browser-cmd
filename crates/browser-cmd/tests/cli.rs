@@ -717,6 +717,61 @@ fn session_prefix_overrides_environment_but_never_steals_text_or_stops_the_daemo
     assert_eq!(literal["error"]["code"], "daemon-unreachable");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_workspace_cdp_config_names_its_file_in_diagnostics_and_never_hijacks_the_default_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_cdp = home.path().join("ws-cdp");
+    let ws_own = home.path().join("ws-own");
+    std::fs::create_dir_all(ws_cdp.join(".browser-cmd")).unwrap();
+    std::fs::create_dir_all(&ws_own).unwrap();
+    let config = ws_cdp.join(".browser-cmd/config.toml");
+    std::fs::write(&config, "cdp = \"ws://127.0.0.1:1/devtools/browser\"\n").unwrap();
+
+    let run = |cwd: &std::path::Path, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+            .args(args)
+            .current_dir(cwd)
+            .env("HOME", home.path())
+            .env_remove("BROWSER_CMD_ADDR")
+            .env_remove("BROWSER_CMD_CDP")
+            .env_remove("BROWSER_CMD_CHROME")
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    let (ok, doctor, _) = run(&ws_cdp, &["doctor"]);
+    assert!(ok, "{doctor}");
+    assert!(
+        doctor.contains("config.toml:1 (cdp)") && doctor.contains("ws://127.0.0.1:1/devtools/browser"),
+        "{doctor}"
+    );
+
+    let (ok, out, err) = run(&ws_cdp, &["snapshot"]);
+    assert!(!ok);
+    let combined = format!("{out}{err}");
+    assert!(combined.contains("config.toml:1 (cdp)"), "error must name the config file: {combined}");
+
+    // The cdp daemon lives in its own daemon-cdp-* slot and never writes daemon.addr.
+    assert!(!home.path().join(".browser-cmd/daemon.addr").exists());
+    let (ok, own_status, _) = run(&ws_own, &["status"]);
+    assert!(ok && own_status.contains("daemon: down"), "default slot stayed untouched: {own_status}");
+
+    let (ok, stopped, _) = run(&ws_cdp, &["stop"]);
+    assert!(ok && stopped.contains("daemon: stopped"), "{stopped}");
+    let tokens: Vec<_> = std::fs::read_dir(home.path().join(".browser-cmd"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "token"))
+        .collect();
+    assert!(tokens.is_empty(), "clean stop must leave no token files: {tokens:?}");
+}
+
 #[test]
 #[ignore = "requires installed Chrome; run with --ignored"]
 fn named_sessions_keep_their_own_refs_across_batches() {

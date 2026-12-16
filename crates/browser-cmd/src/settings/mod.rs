@@ -4,7 +4,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-mod mine;
+pub(crate) mod mine;
 mod presence;
 pub(crate) mod remote;
 pub(crate) mod upstream;
@@ -159,6 +159,9 @@ pub struct Settings {
     /// That Chrome is the person's own (`BROWSER_CMD_CHROME=mine`), which lets
     /// a connection in only once they allow it.
     pub mine: bool,
+    /// Where that Chrome notes its active DevTools port, so reconnecting after
+    /// the person restarts Chrome picks up the new port without restarting the daemon.
+    pub(crate) mine_profile: Option<PathBuf>,
     /// Hosts, with their subdomains, the agent may act on; empty is everywhere.
     /// Elsewhere a page is read, not clicked, typed into or scripted.
     pub sites: Vec<String>,
@@ -219,6 +222,7 @@ impl Settings {
             attach: None,
             cdp_headers: Default::default(),
             mine: false,
+            mine_profile: None,
             sites: Vec::new(),
             sites_only: false,
             deny: Vec::new(),
@@ -253,7 +257,10 @@ impl Settings {
             None | Some("own") => var("CDP"),
             Some("mine") => {
                 settings.mine = true;
-                Some(mine::endpoint()?)
+                let profile = mine::profile()?;
+                let endpoint = mine::noted_in(&profile)?;
+                settings.mine_profile = Some(profile);
+                Some(endpoint)
             }
             Some(other) => {
                 return Err(Error::Config(format!("BROWSER_CMD_CHROME={other:?} is not own or mine")));

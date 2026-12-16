@@ -47,7 +47,7 @@ pub async fn run(argv: &[String], report: &mut Report, session: Option<&str>) ->
     }
     // A passive check of the daemon transport.
     if name == "status" {
-        let found = crate::api::doctor::daemon(&crate::api::http::address()).await?;
+        let found = crate::api::doctor::daemon(crate::api::http::address().as_deref()).await?;
         report.say(&format!("daemon: {found}"));
         if let Some(clock) = local_time() {
             report.say(&format!("Local time: {clock}"));
@@ -134,12 +134,12 @@ fn is_flag(word: &str) -> bool {
 /// Stop the daemon — its Chrome closes gracefully — and start one again, so
 /// that changed settings take effect without finding its process.
 async fn restart(report: &mut Report) -> Result<()> {
-    let address = crate::api::http::address();
     let limits = crate::api::http::Limits::from_env()?;
     // Only a browser-cmd daemon is stopped: another program on the port is not asked, nor sent a token.
-    if crate::api::client::daemon_at(&address, &limits)
-        .await?
-        .is_some_and(|build| crate::api::http::ours(&build))
+    if let Some(address) = crate::api::http::address()
+        && crate::api::client::daemon_at(&address, &limits)
+            .await?
+            .is_some_and(|build| crate::api::http::ours(&build))
     {
         crate::api::client::stop(&address, &limits).await?;
     }
@@ -149,7 +149,10 @@ async fn restart(report: &mut Report) -> Result<()> {
 }
 
 async fn stop(report: &mut Report) -> Result<()> {
-    let address = crate::api::http::address();
+    let Some(address) = crate::api::http::address() else {
+        report.say("daemon: none running");
+        return Ok(());
+    };
     let limits = crate::api::http::Limits::from_env()?;
     match crate::api::client::daemon_at(&address, &limits).await? {
         Some(build) if crate::api::http::ours(&build) => {
