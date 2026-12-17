@@ -772,6 +772,64 @@ fn a_workspace_cdp_config_names_its_file_in_diagnostics_and_never_hijacks_the_de
     assert!(tokens.is_empty(), "clean stop must leave no token files: {tokens:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn restart_and_stop_take_the_daemon_a_changed_cdp_address_left_behind() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = home.path().join("ws");
+    std::fs::create_dir_all(workspace.join(".browser-cmd")).unwrap();
+    let config = workspace.join(".browser-cmd/config.toml");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_browser-cmd"))
+            .args(args)
+            .current_dir(&workspace)
+            .env("HOME", home.path())
+            .env_remove("BROWSER_CMD_ADDR")
+            .env_remove("BROWSER_CMD_CDP")
+            .env_remove("BROWSER_CMD_CHROME")
+            .output()
+            .unwrap();
+        (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let kept = |extension: &str| {
+        let mut found: Vec<_> = std::fs::read_dir(home.path().join(".browser-cmd"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|found| found == extension))
+            .collect();
+        found.sort();
+        found
+    };
+    let answers = |address: &str| std::net::TcpStream::connect(address).is_ok();
+
+    std::fs::write(&config, "cdp = \"ws://127.0.0.1:1/devtools/browser/first\"\n").unwrap();
+    run(&["snapshot"]);
+    let first = std::fs::read_to_string(&kept("addr")[0]).unwrap();
+    assert!(answers(&first), "the first address has its daemon");
+
+    std::fs::write(&config, "cdp = \"ws://127.0.0.1:1/devtools/browser/second\"\n").unwrap();
+    let (ok, restarted) = run(&["restart"]);
+    assert!(
+        ok && restarted.contains(&format!("daemon: stopped at {first}, left from another cdp address")),
+        "{restarted}"
+    );
+    assert!(!answers(&first), "the daemon of the first address is gone");
+    assert_eq!(kept("addr").len(), 1, "and so are its files: {:?}", kept("addr"));
+    let second = std::fs::read_to_string(&kept("addr")[0]).unwrap();
+    assert!(answers(&second), "the second address has its daemon");
+
+    // With no cdp at all the workspace is on browser-cmd's own Chrome, and stop still finds the daemon.
+    std::fs::write(&config, "").unwrap();
+    let (ok, stopped) = run(&["stop"]);
+    assert!(
+        ok && stopped.contains(&format!("daemon: stopped at {second}, left from another cdp address")),
+        "{stopped}"
+    );
+    assert!(!answers(&second));
+    assert!(kept("addr").is_empty() && kept("token").is_empty() && kept("workspace").is_empty());
+}
+
 #[test]
 #[ignore = "requires installed Chrome; run with --ignored"]
 fn named_sessions_keep_their_own_refs_across_batches() {

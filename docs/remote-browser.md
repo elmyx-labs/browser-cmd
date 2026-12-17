@@ -26,7 +26,8 @@ cdp = "https://chrome.internal.example.com:9443"
 cdp_headers = "Authorization: Bearer KEY"
 ```
 
-The daemon reads both when it starts: after changing either, run `browser-cmd restart`.
+The daemon reads both when it starts: after changing either, run `browser-cmd restart`. It also stops
+the daemon still connected to the address this workspace used before.
 
 - `https://` and `wss://` are TLS, checked against the certificate authorities this machine trusts. For
   a relay with a certificate of your own authority, name that authority's PEM file in `SSL_CERT_FILE`

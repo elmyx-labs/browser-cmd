@@ -82,9 +82,16 @@ fn log() -> std::process::Stdio {
 /// Stop the daemon at `address` and wait for it to go; it closes its Chrome
 /// gracefully on the way out.
 pub(crate) async fn stop(address: &str, limits: &Limits) -> Result<()> {
+    stop_as(address, None, limits).await
+}
+
+/// The same for a daemon whose token is kept elsewhere than this command's own daemon keeps one.
+pub(crate) async fn stop_as(address: &str, token: Option<String>, limits: &Limits) -> Result<()> {
+    let mut daemon = Daemon::attach(address.to_owned())?;
+    daemon.token = daemon.token.or(token);
     // The daemon stops as it answers, so a lost answer is not a failure; one
     // too old to know `restart` answers that it does not, and stays.
-    let _ = Daemon::attach(address.to_owned())?.call("restart", json!({})).await;
+    let _ = daemon.call("restart", json!({})).await;
     let deadline = tokio::time::Instant::now() + limits.io;
     while daemon_at(address, limits).await?.is_some() {
         if tokio::time::Instant::now() > deadline {
