@@ -8,11 +8,17 @@ use crate::chrome::discover::chrome_to_launch;
 use crate::{Error, Result};
 
 fn chrome(settings: &crate::Settings) -> Result<String> {
-    if let Some(endpoint) = &settings.attach {
-        return Ok(format!("attaches to the one at {}", crate::settings::remote::shown(endpoint)));
-    }
     if settings.mine {
-        return Ok("yours, through its Remote Debugging switch".into());
+        let from = crate::env::source("CHROME")
+            .map(|source| format!(" (from {})", source.describe("CHROME")))
+            .unwrap_or_default();
+        return Ok(format!("yours, through its Remote Debugging switch{from}"));
+    }
+    if let Some(endpoint) = &settings.attach {
+        let from = crate::env::source("CDP")
+            .map(|source| format!(" (from {})", source.describe("CDP")))
+            .unwrap_or_default();
+        return Ok(format!("attaches to the one at {}{from}", crate::settings::remote::shown(endpoint)));
     }
     let executable = chrome_to_launch(settings.executable.as_deref())?;
     let window = match settings.headless {
@@ -22,7 +28,10 @@ fn chrome(settings: &crate::Settings) -> Result<String> {
     Ok(format!("{}, {window}, profile {}", executable.display(), settings.profile.display()))
 }
 
-pub(crate) async fn daemon(address: &str) -> Result<String> {
+pub(crate) async fn daemon(address: Option<&str>) -> Result<String> {
+    let Some(address) = address else {
+        return Ok("down (no daemon running; a command starts one)".into());
+    };
     Ok(match client::daemon_at(address, &http::Limits::from_env()?).await? {
         Some(build) if build == http::SERVER => format!("up at {address}, this build"),
         Some(build) if http::ours(&build) => {
@@ -46,7 +55,7 @@ pub(crate) async fn run(report: &mut Report) -> Result<()> {
     report.say(&format!("build:   {} at {executable}", http::BUILD));
     let checks = [
         ("chrome", app::settings().and_then(|settings| chrome(&settings))),
-        ("daemon", daemon(&address).await),
+        ("daemon", daemon(address.as_deref()).await),
     ];
     for (name, found) in &checks {
         match found {

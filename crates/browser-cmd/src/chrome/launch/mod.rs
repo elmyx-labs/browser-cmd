@@ -36,9 +36,15 @@ pub(crate) async fn open(
         // A person's own Chrome lets a connection in only once they click Allow,
         // and serves nothing but the path it noted. It asks once for each
         // connection, so this is one connection held open while they get to it,
-        // never one tried again.
+        // never one tried again. Re-read DevToolsActivePort on connect so that
+        // restarting Chrome picks up its new port without restarting the daemon.
         Some(endpoint) if settings.mine => {
             let allow = settings.waits.allow;
+            let current = match &settings.mine_profile {
+                Some(profile) => Some(crate::settings::mine::noted_in(profile)?),
+                None => None,
+            };
+            let endpoint = current.as_deref().unwrap_or(endpoint);
             let cdp = Cdp::connect_within(endpoint, &Default::default(), allow, request, dialogs)
                 .await
                 .map_err(|error| {
@@ -53,17 +59,18 @@ pub(crate) async fn open(
         // A ws:// address names one run of Chrome; nothing answers there once it restarts.
         Some(endpoint) if endpoint.starts_with("ws") => {
             let headers = &settings.cdp_headers;
+            let from = crate::env::origin("CDP");
             let cdp = Cdp::connect_within(endpoint, headers, request, request, dialogs).await.map_err(|error| {
                 Error::Tool(match settings.remote() {
                     true => format!(
-                        "the browser at the address in BROWSER_CMD_CDP does not answer ({error}); if its \
-                         session ended, start one, set BROWSER_CMD_CDP to its address and run browser-cmd \
+                        "the browser at the address in {from} does not answer ({error}); if its \
+                         session ended, start one, update cdp/BROWSER_CMD_CDP and run browser-cmd \
                          restart"
                     ),
                     false => format!(
-                        "the Chrome at the ws:// address in BROWSER_CMD_CDP does not answer ({error}); that \
-                         address cannot be reconnected after Chrome restarts, so set BROWSER_CMD_CDP to its \
-                         http://HOST:PORT endpoint instead"
+                        "the Chrome at the ws:// address in {from} does not answer ({error}); that \
+                         address cannot be reconnected after Chrome restarts, so set cdp/BROWSER_CMD_CDP to its \
+                         http://HOST:PORT endpoint instead (or remove it to use browser-cmd's own Chrome)"
                     ),
                 })
             })?;
@@ -71,7 +78,11 @@ pub(crate) async fn open(
         }
         Some(endpoint) => {
             let headers = &settings.cdp_headers;
-            let url = debugger_url(endpoint, headers, request).await?;
+            let from = crate::env::origin("CDP");
+            let url = debugger_url(endpoint, headers, request).await.map_err(|error| match error {
+                Error::Tool(message) => Error::Tool(format!("{message} (from {from})")),
+                other => other,
+            })?;
             Ok((Cdp::connect_within(&url, headers, request, request, dialogs).await?, None))
         }
         None => {
@@ -232,6 +243,30 @@ mod tests {
             error.contains("cannot be reconnected after Chrome restarts") && error.contains("http://"),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_persons_chrome_rereads_its_active_port_on_connect() {
+        use futures_util::StreamExt;
+        let temp = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await
+                && let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await
+            {
+                let _ = socket.next().await;
+            }
+        });
+        std::fs::write(temp.path().join("DevToolsActivePort"), format!("{port}\n/devtools/browser/fresh\n"))
+            .unwrap();
+        let mut mine = settings(&temp);
+        mine.mine = true;
+        mine.attach = Some("ws://127.0.0.1:1/devtools/browser/stale".into());
+        mine.mine_profile = Some(temp.path().to_owned());
+        let (cdp, child) = open(&mine, None).await.unwrap();
+        assert!(child.is_none());
+        assert_eq!(cdp.endpoint(), format!("ws://127.0.0.1:{port}/devtools/browser/fresh"));
     }
 
     #[tokio::test]

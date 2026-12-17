@@ -72,10 +72,11 @@ Rules:
   use another source.
 - browser-cmd starts the browser on its first command. Never start Chrome or `browser-cmd --serve`
   yourself; if browser-cmd says the browser is unreachable, retry once, then report it.
-- "In my Chrome", "with my account", "on my tab": work in the person's own Chrome. Write
-  `chrome = "mine"` into `.browser-cmd/config.toml` in the workspace (every command then uses it), and
-  `tab use active` borrows the tab in front of them. If browser-cmd answers that Chrome has no DevTools
-  port open or did not let it in, tell the person the one thing it asks for and stop.
+- "In my Chrome", "with my account", "on my tab": work in the person's own Chrome by prefixing
+  commands with `BROWSER_CMD_CHROME=mine` (do not write `chrome = "mine"` or `cdp` into
+  `.browser-cmd/config.toml` for a one-off task, or later sessions in the workspace will inherit it),
+  and `tab use active` borrows the tab in front of them. If browser-cmd answers that Chrome has no
+  DevTools port open or did not let it in, tell the person the one thing it asks for and stop.
 
 Before finishing, mark each CHECK.md line [x] only when it is fully met (URL and the words that show
 it), otherwise [blocked] (why), and go back for any line you can still do. Print what the final state

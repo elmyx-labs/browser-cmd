@@ -12,16 +12,15 @@ close tabs it should not see, and read [SECURITY.md](../SECURITY.md#attaching-to
 
 1. In that Chrome, open `chrome://inspect/#remote-debugging` and turn on **Remote Debugging**. Chrome
    now notes a DevTools port in your profile directory, and browser-cmd finds it there.
-2. Tell browser-cmd to use that Chrome, once, in `~/.browser-cmd/config.toml` (every project) or in a
-   project's `.browser-cmd/config.toml`; an agent asked to work "in my Chrome" writes the project one
-   itself:
+2. Tell browser-cmd to use that Chrome. For a one-off task, prefix commands with
+   `BROWSER_CMD_CHROME=mine` (agents do this rather than editing `.browser-cmd/config.toml`, so later
+   sessions in the workspace stay on browser-cmd's own Chrome). For a machine or project permanently
+   bound to your Chrome, put it in `~/.browser-cmd/config.toml` or `.browser-cmd/config.toml`:
 
    ```toml
    chrome = "mine"
    sites = "mail.google.com, github.com"   # where the agent may act; elsewhere it only reads
    ```
-
-   For one command, `BROWSER_CMD_CHROME=mine browser-cmd …` does the same.
 3. On the agent's first command Chrome comes forward and asks **Allow remote debugging?** Click
    **Allow**; a banner then says the browser is being controlled by automated test software. browser-cmd
    connects once per daemon, so this happens once per session of work. Take your time: the command

@@ -61,14 +61,21 @@ impl Limits {
 }
 
 /// The daemon's address: the one `BROWSER_CMD_ADDR` names, else where the
-/// default daemon said it listens, else its usual port.
-pub(crate) fn address() -> String {
-    crate::env::var("ADDR").or_else(crate::api::app::recorded).unwrap_or_else(|| usual().to_owned())
+/// default daemon said it listens, else its usual port (`None` for a `cdp`
+/// daemon that always takes a free port once started).
+pub(crate) fn address() -> Option<String> {
+    crate::env::var("ADDR").or_else(crate::api::app::recorded).or_else(|| usual().map(str::to_owned))
 }
 
-/// The port the default daemon tries first.
-pub(crate) fn usual() -> &'static str {
-    if mine() { MINE_ADDRESS } else { DEFAULT_ADDRESS }
+/// The port the default daemon tries first; `None` takes any free loopback port.
+pub(crate) fn usual() -> Option<&'static str> {
+    if mine() {
+        Some(MINE_ADDRESS)
+    } else if crate::env::var("CDP").is_some() {
+        None
+    } else {
+        Some(DEFAULT_ADDRESS)
+    }
 }
 
 /// Whether the browser is the person's own Chrome (`BROWSER_CMD_CHROME=mine`).

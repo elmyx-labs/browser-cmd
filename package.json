@@ -1,6 +1,6 @@
 {
   "name": "@elmyx-labs/browser-cmd",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "A real Chrome for AI agents, driven from the shell.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/elmyx-labs/browser-cmd",
@@ -11,11 +11,11 @@
   },
   "files": ["npm/browser-cmd.js", "skills", "LICENSE", "README.md"],
   "optionalDependencies": {
-    "@elmyx-labs/browser-cmd-darwin-arm64": "0.3.1",
-    "@elmyx-labs/browser-cmd-darwin-x64": "0.3.1",
-    "@elmyx-labs/browser-cmd-linux-arm64": "0.3.1",
-    "@elmyx-labs/browser-cmd-linux-x64": "0.3.1",
-    "@elmyx-labs/browser-cmd-win32-x64": "0.3.1"
+    "@elmyx-labs/browser-cmd-darwin-arm64": "0.3.2",
+    "@elmyx-labs/browser-cmd-darwin-x64": "0.3.2",
+    "@elmyx-labs/browser-cmd-linux-arm64": "0.3.2",
+    "@elmyx-labs/browser-cmd-linux-x64": "0.3.2",
+    "@elmyx-labs/browser-cmd-win32-x64": "0.3.2"
   },
   "publishConfig": {
     "access": "public"
