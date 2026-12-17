@@ -133,8 +133,11 @@ fn daemon_slot(mine: bool, cdp: Option<&str>) -> String {
 /// The daemon no `BROWSER_CMD_ADDR` names writes its address to `<slot>.addr`,
 /// holds `<slot>.lock` for as long as it serves, and keeps its token in `<slot>.token`.
 fn default_daemon(home: &std::path::Path, what: &str) -> std::path::PathBuf {
-    let slot = daemon_slot(http::mine(), crate::env::var("CDP").as_deref());
-    home.join(format!("{slot}.{what}"))
+    home.join(format!("{}.{what}", current_slot()))
+}
+
+fn current_slot() -> String {
+    daemon_slot(http::mine(), crate::env::var("CDP").as_deref())
 }
 
 /// Where the default daemon said it listens, while the daemon that said so
@@ -145,12 +148,62 @@ pub(crate) fn recorded() -> Option<String> {
 }
 
 fn recorded_in(home: &std::path::Path) -> Option<String> {
-    let lock = std::fs::File::open(default_daemon(home, "lock")).ok()?;
+    serving(home, &current_slot())
+}
+
+fn serving(home: &std::path::Path, slot: &str) -> Option<String> {
+    let lock = std::fs::File::open(home.join(format!("{slot}.lock"))).ok()?;
     if lock.try_lock().is_ok() {
         return None;
     }
-    let address = std::fs::read_to_string(default_daemon(home, "addr")).ok()?;
+    let address = std::fs::read_to_string(home.join(format!("{slot}.addr"))).ok()?;
     Some(address.trim().to_owned()).filter(|address| !address.is_empty())
+}
+
+/// A `cdp` daemon this workspace started for an address it no longer uses.
+pub(crate) struct Left {
+    slot: String,
+    /// Where it still serves, with the token it asks for.
+    pub(crate) serving: Option<(String, Option<String>)>,
+}
+
+impl Left {
+    /// Its files go once it is gone, or each address ever used would leave a set.
+    pub(crate) fn forget(&self) {
+        for what in ["addr", "lock", "log", "token", "workspace"] {
+            let _ = std::fs::remove_file(home().join(format!("{}.{what}", self.slot)));
+        }
+    }
+}
+
+/// What a changed `cdp` leaves behind: the daemon of each other address this
+/// workspace started one for. A command for a person's own Chrome leaves them be.
+pub(crate) fn left_behind() -> Result<Vec<Left>> {
+    if http::mine() {
+        return Ok(Vec::new());
+    }
+    Ok(left_behind_in(&home(), &workspace()?, &current_slot()))
+}
+
+fn workspace() -> Result<String> {
+    Ok(crate::workspace::root(&std::env::current_dir()?).display().to_string())
+}
+
+fn left_behind_in(home: &std::path::Path, workspace: &str, current: &str) -> Vec<Left> {
+    let names = std::fs::read_dir(home).into_iter().flatten().flatten();
+    names
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let slot = name.strip_suffix(".workspace")?;
+            let theirs = std::fs::read_to_string(entry.path()).ok()?;
+            (slot != current && theirs == workspace).then(|| Left {
+                slot: slot.to_owned(),
+                serving: serving(home, slot).map(|address| {
+                    (address, std::fs::read_to_string(home.join(format!("{slot}.token"))).ok())
+                }),
+            })
+        })
+        .collect()
 }
 
 /// The default daemon's listener: its usual port, or one the system hands out
@@ -180,6 +233,11 @@ async fn listen_default(home: &std::path::Path, usual: Option<&str>) -> Result<(
     let written = default_daemon(home, "addr.new");
     std::fs::write(&written, listener.local_addr()?.to_string())?;
     std::fs::rename(&written, default_daemon(home, "addr"))?;
+    // A cdp daemon says whose it is: `restart` and `stop` in that workspace
+    // find it by this once the workspace's address has changed.
+    if usual.is_none() {
+        std::fs::write(default_daemon(home, "workspace"), workspace()?)?;
+    }
     Ok((listener, lock))
 }
 
@@ -389,5 +447,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), token);
         drop(guard);
         assert!(!path.exists(), "a clean shutdown removes its token file");
+    }
+
+    #[test]
+    fn a_workspaces_cdp_daemons_of_other_addresses_are_what_it_left_behind() {
+        let home = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(home.path().join(name), text).unwrap();
+        write("daemon-cdp-a.workspace", "/work/here");
+        write("daemon-cdp-a.addr", "127.0.0.1:7001");
+        write("daemon-cdp-a.lock", "");
+        write("daemon-cdp-a.token", "secret");
+        write("daemon-cdp-b.workspace", "/work/here");
+        write("daemon-cdp-c.workspace", "/work/elsewhere");
+        let held = std::fs::File::open(home.path().join("daemon-cdp-a.lock")).unwrap();
+        held.try_lock().unwrap();
+        let mut left = left_behind_in(home.path(), "/work/here", "daemon-cdp-b");
+        assert_eq!(left.len(), 1, "not the address in use, nor another workspace's");
+        let left = left.remove(0);
+        assert_eq!(left.slot, "daemon-cdp-a");
+        assert_eq!(left.serving, Some(("127.0.0.1:7001".into(), Some("secret".into()))));
+        drop(held);
+        let gone = left_behind_in(home.path(), "/work/here", "daemon");
+        assert_eq!(gone.len(), 2, "with no cdp now, both are left behind");
+        assert!(gone.iter().all(|left| left.serving.is_none()), "one whose daemon died serves nowhere");
     }
 }

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Each `cdp` address has a daemon of its own (`~/.browser-cmd/daemon-cdp-*`), on any free port: a
+  workspace whose config names a `cdp` no longer takes over the default daemon the other workspaces use.
+  `restart` and `stop` also stop the daemon the workspace left on an address it has since changed, and say
+  `daemon: stopped at …, left from another cdp address`.
+- An error about `cdp`, and `doctor`, say where the setting came from: `BROWSER_CMD_CDP`, or the config
+  file and line (`…/.browser-cmd/config.toml:1 (cdp)`).
+- A person's Chrome that was restarted is found at its new port without `browser-cmd restart`.
+- The token a daemon makes for itself is kept in `~/.browser-cmd/<slot>.token` and removed when the daemon
+  stops; it was a file for each port the daemon ever had.
+- The skill and `docs/your-chrome.md` have an agent reach a person's Chrome for one task with
+  `BROWSER_CMD_CHROME=mine` before each command, not by writing `chrome = "mine"` into the workspace's
+  config, which later sessions there inherited.
 - A challenge page caught while it reloads itself is looked at again and named: `navigate` answers
   `Still behind a Cloudflare challenge …`; it answered a plain `Navigated.` over the challenge's empty page.
 

@@ -135,6 +135,7 @@ fn is_flag(word: &str) -> bool {
 /// that changed settings take effect without finding its process.
 async fn restart(report: &mut Report) -> Result<()> {
     let limits = crate::api::http::Limits::from_env()?;
+    stop_left_behind(report, &limits).await?;
     // Only a browser-cmd daemon is stopped: another program on the port is not asked, nor sent a token.
     if let Some(address) = crate::api::http::address()
         && crate::api::client::daemon_at(&address, &limits)
@@ -149,17 +150,31 @@ async fn restart(report: &mut Report) -> Result<()> {
 }
 
 async fn stop(report: &mut Report) -> Result<()> {
+    let limits = crate::api::http::Limits::from_env()?;
+    stop_left_behind(report, &limits).await?;
     let Some(address) = crate::api::http::address() else {
         report.say("daemon: none running");
         return Ok(());
     };
-    let limits = crate::api::http::Limits::from_env()?;
     match crate::api::client::daemon_at(&address, &limits).await? {
         Some(build) if crate::api::http::ours(&build) => {
             crate::api::client::stop(&address, &limits).await?;
             report.say(&format!("daemon: stopped at {address}, its Chrome closed"));
         }
         _ => report.say(&format!("daemon: none at {address}")),
+    }
+    Ok(())
+}
+
+/// A workspace whose `cdp` address changed still has the daemon of the old
+/// one, which no command reaches any more: it goes with this one.
+async fn stop_left_behind(report: &mut Report, limits: &crate::api::http::Limits) -> Result<()> {
+    for left in crate::api::app::left_behind()? {
+        if let Some((address, token)) = &left.serving {
+            crate::api::client::stop_as(address, token.clone(), limits).await?;
+            report.say(&format!("daemon: stopped at {address}, left from another cdp address"));
+        }
+        left.forget();
     }
     Ok(())
 }
