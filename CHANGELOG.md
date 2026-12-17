@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - Each `cdp` address has a daemon of its own (`~/.browser-cmd/daemon-cdp-*`), on any free port: a
   workspace whose config names a `cdp` no longer takes over the default daemon the other workspaces use.

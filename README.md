@@ -75,7 +75,7 @@ Claude Code or `/reload` in Pi before the command appears). From then on any tas
 is yours; the skill tells you how.
 
 The installer verifies the release's SHA-256 checksum and puts `browser-cmd` in `~/.local/bin`
-(`BROWSER_CMD_INSTALL_DIR` changes it, `BROWSER_CMD_INSTALL_VERSION=v0.3.1` pins a release,
+(`BROWSER_CMD_INSTALL_DIR` changes it, `BROWSER_CMD_INSTALL_VERSION=v0.3.2` pins a release,
 `--no-skills` installs only the binary). macOS and Linux, x86_64 and arm64. browser-cmd needs **Google
 Chrome** (stable) and finds it in the usual install locations or on `PATH`; otherwise set
 `BROWSER_CMD_EXECUTABLE`. Google publishes no Chrome for arm64 Linux: there, install Chromium and name it
